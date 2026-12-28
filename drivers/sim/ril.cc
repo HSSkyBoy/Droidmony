@@ -48,6 +48,17 @@ static void automatic(const Req*q){ int z=0; ok(R->network,q,&z,4); } static voi
 // ---- the modem ----
 static void setPower(const Req*q,int on,int){ if(q->slot==0||q->slot==1)power[q->slot]=on!=0; ok(R->modem,q); event(R->modem,q->slot,1501,&power[q->slot==1],4); event(R->network,q->slot,1401); }
 static void getPower(const Req*q){ ok(R->modem,q,&power[q->slot==1],4); }
+struct ModemInfo{ char baseband[128],sn[64]; };
+static ModemInfo modemInfo(){ ModemInfo m; memset(&m,0,sizeof m); strcpy(m.baseband,"1.0.0"); strcpy(m.sn,"DRMY000000000000"); char b[512]; int f=open("/dev/msh/modem",O_RDONLY|O_CLOEXEC); if(f<0)return m; long n=read(f,b,sizeof b-1); close(f); if(n<=0)return m; b[n]=0;
+  for(char*l=b;*l;){ char*e=strchr(l,'\n'); if(e)*e=0; char*v=strchr(l,'='); if(v){ *v++=0; if(!strcmp(l,"baseband")&&*v)strncpy(m.baseband,v,sizeof m.baseband-1); else if(!strcmp(l,"sn")&&*v)strncpy(m.sn,v,sizeof m.sn-1); } if(!e)break; l=e+1; }
+  return m; }
+static uint64_t fnv1a(const char*s,int salt){ uint64_t h=14695981039346656037ULL; for(const unsigned char*p=(const unsigned char*)s;*p;p++){ h^=*p; h*=1099511628211ULL; } h^=(uint64_t)salt; h*=1099511628211ULL; return h; }
+static void getImei(const Req*q){ ModemInfo m=modemInfo(); uint64_t h=fnv1a(m.sn,q->slot==1); char w[16]; w[0]='8'; w[1]='6';
+  for(int i=2;i<14;i++){ h=h*6364136223846793005ULL+1442695040888963407ULL; w[i]=(char)('0'+((h>>32)%10)); }
+  int sum=0; for(int i=0;i<14;i++){ int v=w[i]-'0'; if(i&1){ v*=2; if(v>9)v-=9; } sum+=v; } w[14]=(char)('0'+((10-sum%10)%10)); w[15]=0; ok(R->modem,q,w,16); }
+static void getImeiSv(const Req*q){ ok(R->modem,q,"01",3); }
+static void getMeid(const Req*q){ ModemInfo m=modemInfo(); uint64_t h=fnv1a(m.sn,(q->slot==1)+2); char w[15]; snprintf(w,sizeof w,"A00000%08X",(unsigned)(h^(h>>32))); ok(R->modem,q,w,15); }
+static void getBaseband(const Req*q){ ModemInfo m=modemInfo(); ok(R->modem,q,m.baseband,strlen(m.baseband)+1); }
 static void voice(const Req*q){ struct{ int service,domain,roaming,sim,lock,mode; const char*modeName; int act; const char*actName; } v={}; Sim s=sim(q->slot); v.modeName=v.actName=""; if(served(q->slot,s)){ int t=tech(s.type); v.service=2; v.domain=3; v.roaming=s.roaming; v.sim=1; v.mode=t==12?8:t==9||t==10?6:3; v.modeName=t==12?"NR":t==9||t==10?"LTE":"WCDMA"; v.act=t==12?103:t==9||t==10?101:41; v.actName=v.modeName; } else v.sim=255; ok(R->modem,q,&v,sizeof v); }
 // ---- mobile data ---- "rmnet0" of runtime/net.cc, whose data takes Android's way, with the address in run/net's words
 struct Call{ int reason,retry,cid,active; const char*type,*port,*address,*dns,*dns2,*gateway; int mtu; const char*p1,*p2; int session; }; static int calls[2]; // bits: cid 1..
@@ -67,5 +78,5 @@ static void*callOps[43],*simOps[31],*smsOps[18],*dataOps[19],*networkOps[20],*mo
 extern "C" __attribute__((visibility("default"))) const Ops*RilInitOps(const Report*r){ static const Ops ops={0,callOps,simOps,smsOps,dataOps,networkOps,modemOps,0}; if(!r)return 0; R=r; auto set=[](void**t,int i,auto f){ t[i]=(void*)f; };
   set(callOps,0,noCalls); set(simOps,0,getStatus); set(simOps,1,getIo); set(simOps,2,getImsi); set(simOps,3,lockStatus); set(simOps,12,fine); set(simOps,17,zero); set(simOps,26,fine); set(simOps,27,fine); set(simOps,28,primary); set(simOps,29,fine);
   for(int k[]={0,5,6,7,8,9,11};int i:k)set(dataOps,i,dataFine); set(dataOps,1,connect); set(dataOps,2,disconnect); set(dataOps,3,list); set(dataOps,10,speed); set(dataOps,12,connect); set(dataOps,18,connect);
-  set(networkOps,1,getSignal); set(networkOps,2,getCs); set(networkOps,3,getPs); set(networkOps,4,getOperator); set(networkOps,8,automatic); set(networkOps,10,preferred); for(int k[]={9,11,13,14,15,17};int i:k)set(networkOps,i,done); set(modemOps,0,setPower); set(modemOps,1,getPower); set(modemOps,5,voice);
+  set(networkOps,1,getSignal); set(networkOps,2,getCs); set(networkOps,3,getPs); set(networkOps,4,getOperator); set(networkOps,8,automatic); set(networkOps,10,preferred); for(int k[]={9,11,13,14,15,17};int i:k)set(networkOps,i,done); set(modemOps,0,setPower); set(modemOps,1,getPower); set(modemOps,2,getImei); set(modemOps,3,getImeiSv); set(modemOps,4,getMeid); set(modemOps,5,voice); set(modemOps,6,getBaseband);
   pthread_t t; if(!pthread_create(&t,0,watch,0))pthread_detach(t); LOG("the modem that Android runs"); return &ops; }

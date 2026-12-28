@@ -3,7 +3,10 @@ import android.content.*; import android.net.*; import android.net.wifi.*; impor
 /** What Android knows about the connection, for HarmonyOS: run/net (addresses and kind of connection, read by runtime/net.cc), /dev/msh/wifi (read by drivers/wifi) and /dev/msh/sim. */
 class Net {
   final File run, out; final Context c; final ConnectivityManager cm; LinkProperties lp; NetworkCapabilities nc; String wifi = ""; final boolean pc; volatile droidmony.Settings conf;
-  Net(Context c, File run, File out, boolean pc, droidmony.Settings conf) { this.pc = pc; this.conf = conf; this.c = c; this.run = run; this.out = out; out.mkdirs(); cm = c.getSystemService(ConnectivityManager.class); try { android.net.Network n = cm.getActiveNetwork(); lp = cm.getLinkProperties(n); nc = cm.getNetworkCapabilities(n); save(); } catch (Exception e) { android.util.Log.w("msh", "network", e); }
+  Net(Context c, File run, File out, boolean pc, droidmony.Settings conf) { this.pc = pc; this.conf = conf; this.c = c; this.run = run; this.out = out; out.mkdirs();
+    String bb = android.os.Build.getRadioVersion(); if (bb == null || bb.isEmpty()) bb = "unknown";
+    write(out, "modem", "baseband=" + bb + "\nsn=" + conf.get(droidmony.Identity.SERIAL) + "\n");
+    cm = c.getSystemService(ConnectivityManager.class); try { android.net.Network n = cm.getActiveNetwork(); lp = cm.getLinkProperties(n); nc = cm.getNetworkCapabilities(n); save(); } catch (Exception e) { android.util.Log.w("msh", "network", e); }
     ConnectivityManager.NetworkCallback cb = Build() ? new CB(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) : new CB(0); cm.registerDefaultNetworkCallback(cb); try { first.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (InterruptedException e) { } } // only the callback is told the network's name
   static final String UNKNOWN = "Android Wi-Fi"; final java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
   static boolean Build() { return android.os.Build.VERSION.SDK_INT >= 31; }
