@@ -11,6 +11,33 @@ import java.util.*;
 public class Main extends Activity implements SurfaceHolder.Callback, View.OnTouchListener {
   static { System.loadLibrary("screen"); System.loadLibrary("cam"); }
   static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi); static native long frames(); static native int asleep(); static native void cameras(String look); static native void forget(); static native void lies(int degrees); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h);
+  static android.content.Context appCtx;
+  static int torch(int cam, float level) {
+    try {
+      if (appCtx == null) return -1;
+      android.hardware.camera2.CameraManager cm = appCtx.getSystemService(android.hardware.camera2.CameraManager.class);
+      if (cm == null) return -2;
+      String target = null, first = null;
+      for (String cid : cm.getCameraIdList()) {
+        android.hardware.camera2.CameraCharacteristics cc = cm.getCameraCharacteristics(cid);
+        Boolean avail = cc.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE);
+        if (!Boolean.TRUE.equals(avail)) continue;
+        if (first == null) first = cid;
+        if (cam >= 0) { if (cid.equals(String.valueOf(cam))) { target = cid; break; } }
+        else { Integer facing = cc.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING); if (facing != null && facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK) { target = cid; break; } }
+      }
+      if (target == null) target = first;
+      if (target == null) return -4;
+      if (level <= 0f) cm.setTorchMode(target, false);
+      else if (android.os.Build.VERSION.SDK_INT >= 33) {
+        Integer max = cm.getCameraCharacteristics(target).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+        if (max != null && max > 1) cm.turnOnTorchWithStrengthLevel(target, Math.max(1, Math.min(max, Math.round(level * max))));
+        else cm.setTorchMode(target, true);
+      } else cm.setTorchMode(target, true);
+      android.util.Log.i("msh", "torch " + target + " level=" + level);
+      return 0;
+    } catch (Exception e) { android.util.Log.w("msh", "torch: " + e); return -5; }
+  }
   static java.lang.Process helper, init; TextView text; final Handler h = new Handler(Looper.getMainLooper()); File base, root; String rt;
   boolean pc; int width, height; final java.util.concurrent.CountDownLatch sized = new java.util.concurrent.CountDownLatch(1); // the computer's HarmonyOS: lies on its side, and the size of its screen is known once the window has turned
   String id; volatile droidmony.Settings conf; long confAt; // which device this is, and what the user chose for it in Droidmony's pages
@@ -27,7 +54,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   void off() { if (asleep() == 0) keep(false); if (monitor != null) monitor.setPhase(droidmony.Stage.STOPPING); new Thread(() -> { orderly(); h.post(this::finishAndRemoveTask); }).start(); }
   volatile boolean logged; // HarmonyOS' log goes to a file
   void orderly() { java.lang.Process p = init; try { if (p != null && p.isAlive() && frames() > 0) { if (!logged) { java.lang.Process l = run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog", "-x"); if (!l.waitFor(4, java.util.concurrent.TimeUnit.SECONDS)) l.destroyForcibly(); } run(new File(base, "run/off.log"), rt, root.getPath(), "/system/bin/reboot", "reboot", "shutdown"); p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS); } } catch (Exception e) { } }
-  public void onCreate(Bundle b) { super.onCreate(b); id = getIntent().getStringExtra("device"); if (id == null || !droidmony.Fleet.INSTANCE.valid(id)) id = Store.last(this); confAt = Store.confFile(this, id).lastModified(); conf = Store.conf(this, id); if (getIntent().getBooleanExtra("stop", false)) { left(true); finishAndRemoveTask(); return; } menu = getIntent().getBooleanExtra("menu", false);
+  public void onCreate(Bundle b) { super.onCreate(b); appCtx = getApplicationContext(); id = getIntent().getStringExtra("device"); if (id == null || !droidmony.Fleet.INSTANCE.valid(id)) id = Store.last(this); confAt = Store.confFile(this, id).lastModified(); conf = Store.conf(this, id); if (getIntent().getBooleanExtra("stop", false)) { left(true); finishAndRemoveTask(); return; } menu = getIntent().getBooleanExtra("menu", false);
     // Android's way back would end the app and HarmonyOS with it: it goes to HarmonyOS
     if (android.os.Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> { if (refused) finishAndRemoveTask(); else if (rec == null || !rec.back()) key(158); });
     pc = conf.getPc(); if (pc) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE); FrameLayout f = new FrameLayout(this);
