@@ -10,7 +10,32 @@ import java.util.*;
 /** Starts HarmonyOS' init in the runtime (libmsh.so, an ordinary program in the app's library folder) and shows its screen (libscreen.so). */
 public class Main extends Activity implements SurfaceHolder.Callback, View.OnTouchListener {
   static { System.loadLibrary("screen"); System.loadLibrary("cam"); }
-  static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi); static native long frames(); static native int asleep(); static native void cameras(String look); static native void forget(); static native void lies(int degrees); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h);
+  static native int listen(long magic); static native void surface(Object surface, int w, int h, int hz, int dpi); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees); static native long hold(boolean asleep); static native void shot(long held, int[] to, int w, int h);
+  int lastBright = -1;
+  int sysMaxBright() {
+    int id = android.content.res.Resources.getSystem().getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android");
+    int m = id != 0 ? android.content.res.Resources.getSystem().getInteger(id) : 255;
+    return m > 0 ? m : 255;
+  }
+  void syncLight() {
+    int b = brightness();
+    if (b < 0 || b == lastBright) return;
+    lastBright = b;
+    if (b == 0 && asleep() != 0) return;
+    float max = b > 255 ? 10000f : 255f;
+    float v = Math.max(0.01f, Math.min(1f, b / max));
+    if (android.provider.Settings.System.canWrite(this)) {
+      try {
+        android.content.ContentResolver cr = getContentResolver();
+        android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+        int smax = sysMaxBright();
+        android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS, Math.max(1, Math.min(smax, Math.round(v * smax))));
+        h.post(() -> { WindowManager.LayoutParams p = getWindow().getAttributes(); if (p.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) { p.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE; getWindow().setAttributes(p); } });
+        return;
+      } catch (Exception e) { android.util.Log.w("msh", "brightness: " + e); }
+    }
+    h.post(() -> { WindowManager.LayoutParams p = getWindow().getAttributes(); p.screenBrightness = v; getWindow().setAttributes(p); });
+  }
   static java.lang.Process helper, init; TextView text; final Handler h = new Handler(Looper.getMainLooper()); File base, root; String rt;
   boolean pc; int width, height; final java.util.concurrent.CountDownLatch sized = new java.util.concurrent.CountDownLatch(1); // the computer's HarmonyOS: lies on its side, and the size of its screen is known once the window has turned
   String id; volatile droidmony.Settings conf; long confAt; // which device this is, and what the user chose for it in Droidmony's pages
@@ -183,6 +208,6 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     if (init == null || !init.isAlive()) { wipe(new File(root, "dev/unix")); wipe(new File(root, "dev/__parameters__")); dirs(); answered.await(2, java.util.concurrent.TimeUnit.MINUTES); if (pc) { sized.await(10, java.util.concurrent.TimeUnit.SECONDS); if (width == 0) { show("The screen did not turn on its side."); return false; } } String app = Installer.INSTANCE.version(this).split(" ")[0]; Refusal no = Installer.before(this, id, conf, (of, p, n, all, whole) -> h.post(() -> report.progress(of, app, p, n, all, whole))); if (no != null) { refused = true; h.post(() -> { report.refuse(name(), no); monitor.end(); }); return false; } h.post(report::hide); screen(); identity(); touchscreen(); cable(); Journal.turn(base); logged = false; helper(); init = run(new File(base, "run/init.log"), rt, "1" + root.getPath(), "/system/bin/init", "/bin/init", "--second-stage", "0"); }
     monitor.setPhase(droidmony.Stage.INIT);
     int few = 0, dark = 0; boolean drawn = false; for (int k = 0; mine(me); k++) { if (!drawn && frames() > 0) { drawn = true; logo(false); show(""); } if (!init.isAlive()) return init.exitValue() == 43; if (menu) { monitor.setPhase(droidmony.Stage.STOPPING); orderly(); return false; } command(); changed(); knob(); if (net != null) { net.traffic(); if (k % 8 == 0) net.radio(); } Journal.trim(base); if (drawn && !logged && conf.on("log.all")) { logged = true; run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog"); } StringBuilder t = new StringBuilder(); int n = 0; File[] ps = new File("/proc").listFiles(); if (ps != null) for (File p : ps) { try (BufferedReader r = new BufferedReader(new FileReader(p + "/cmdline"))) { String l = r.readLine(); if (l == null) continue; String[] w = l.split("\0"); if (w.length > 3 && w[0].equals("msh")) { n++; t.append(w[2].substring(w[2].lastIndexOf('/') + 1)).append(' ').append(w.length > 4 ? w[4] : "").append('\n'); } } catch (IOException e) { } }
-      dark = asleep() != 0 && frames() > 0 ? dark + 1 : 0; boolean z = dark > 4; /* not while it switches off */ h.post(() -> wake.show(z, name(), java.util.TimeZone.getTimeZone(zoneName()))); few = frames() > 0 && n < 8 ? few + 1 : 0; if (few == 8) return false; for (int i = 0; i < (drawn ? 1 : 14) && (drawn || frames() == 0); i++) Thread.sleep(drawn ? 700 : 50); } return false; }
+      dark = asleep() != 0 && frames() > 0 ? dark + 1 : 0; boolean z = dark > 4; /* not while it switches off */ h.post(() -> wake.show(z, name(), java.util.TimeZone.getTimeZone(zoneName()))); few = frames() > 0 && n < 8 ? few + 1 : 0; if (few == 8) return false; if (drawn) { for (int i = 0; i < 7 && mine(me); i++) { syncLight(); Thread.sleep(100); } } else { for (int i = 0; i < 14 && frames() == 0; i++) Thread.sleep(50); } } return false; }
   protected void onDestroy() { super.onDestroy(); if (isFinishing()) { if (monitor != null) monitor.end(); Running.end(this); synchronized (Main.class) { turn++; } if (init != null) init.destroyForcibly(); if (helper != null) helper.destroyForcibly(); left(true); android.os.Process.killProcess(android.os.Process.myPid()); } }
 }
