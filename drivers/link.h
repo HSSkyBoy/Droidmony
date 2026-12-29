@@ -54,7 +54,7 @@ static bool fences(){
     X.tl=timeline.id;
     return X.tl!=0;
   }
-  if(errno!=ENOTTY&&errno!=EINVAL)return false;
+  if(errno!=ENOTTY&&errno!=EINVAL&&errno!=EOPNOTSUPP&&errno!=ENOSYS)return false;
   SyncSource source={};
   if(ioctl(X.kgsl,_IOWR(9,0x40,SyncSource),&source))return false;
   X.source_id=source.id; X.use_source=true;
@@ -68,7 +68,8 @@ static int source_fd(u64 seq){
   auto*p=(PendingFence*)malloc(sizeof(PendingFence));
   if(!p)return -1;
   SourceFence f={X.source_id,-1,{}};
-  if(ioctl(X.kgsl,_IOWR(9,0x42,SourceFence),&f)){ free(p); return -1; }
+  if(ioctl(X.kgsl,_IOWR(9,0x42,SourceFence),&f)||f.fd<0){ free(p); return -1; }
+  fcntl(f.fd,F_SETFD,FD_CLOEXEC);
   *p={seq,f.fd,X.pending}; X.pending=p;
   return fcntl(f.fd,F_DUPFD_CLOEXEC,0);
 }
