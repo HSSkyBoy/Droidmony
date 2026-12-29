@@ -22,12 +22,13 @@ struct Job{ Image im; const char*skip; bool (*tell)(void*,u64 bytes,const char*n
 // windows are read at a time, with pread; a walk of the tree alternates between its tables and its files, so there are two.
 static const u32 WINSZ=1u<<16;
 /** `len` bytes of the image at `at`, in one of the windows; null when they cannot be read. */
-static const u8* ip(Image&i,u64 at,u32 len){ if(at>i.n||i.n-at<len||len>WINSZ)return nullptr;
+static const u8* ip(Image&i,u64 at,u32 len){ if(at>i.n||i.n-at<len||len>WINSZ){ errno=EIO; return nullptr; }
   for(int s=0;s<2;s++)if(i.win[s]&&at>=i.win_at[s]&&at+len<=i.win_at[s]+(u64)i.win_len[s])return i.win[s]+(at-i.win_at[s]);
   int s=i.next; i.next^=1; if(!i.win[s]&&!(i.win[s]=(u8*)malloc(WINSZ)))return nullptr;
-  u64 base=at&~(u64)(WINSZ-1); u32 want=(u32)(i.n-base<WINSZ?i.n-base:WINSZ),got=0;
-  while(got<want){ ssize_t k=pread(i.fd,i.win[s]+got,want-got,(off_t)(base+got)); if(k<0){ if(errno==EINTR)continue; got=0; break; } if(!k)break; got+=(u32)k; }
-  i.win_at[s]=got?base:0; i.win_len[s]=got; if(at+len>i.win_at[s]+(u64)got)return nullptr; return i.win[s]+(at-base); }
+  u64 base=at&~(u64)(WINSZ-1); if(at-base+len>WINSZ)base=at;
+  u32 want=(u32)(i.n-base<WINSZ?i.n-base:WINSZ),got=0;
+  while(got<want){ ssize_t k=pread(i.fd,i.win[s]+got,want-got,(off_t)(base+got)); if(k<0){ if(errno==EINTR)continue; got=0; break; } if(!k){ errno=EIO; break; } got+=(u32)k; }
+  i.win_at[s]=got?base:0; i.win_len[s]=got; if(at+len>i.win_at[s]+(u64)got){ if(!errno)errno=EIO; return nullptr; } return i.win[s]+(at-base); }
 template<class T> static bool get(Image&i,u64 at,T&v){ if(at>i.n||i.n-at<sizeof v)return false; const u8*p=ip(i,at,sizeof v); if(!p)return false; memcpy(&v,p,sizeof v); return true; }
 
 // ---- lz4: one block, exactly n bytes come out ----
@@ -104,6 +105,9 @@ static void unpack(int fd,const char*from,const char*as,const char*out,const cha
       Node n; node(i,root,n); u8*b=(u8*)malloc(n.size+1); Out o{-1,b,n.size,0}; ok=false; if(n.size<1<<20&&data(j,n,o)&&!i.ext)for(u64 at=0;at<o.len&&!ok;at+=4096){ u8*p=b+at; u32 room=o.len-at<4096?o.len-at:4096; u16 fo; memcpy(&fo,p+8,2); for(u32 k=0;k<fo/12u&&fo<=room;k++){ u64 id; u16 no; memcpy(&id,p+12*k,8); memcpy(&no,p+12*k+8,2); if(no<room&&strlen(from)<=room-no&&!strncmp((char*)p+no,from,strlen(from))&&(no+strlen(from)==room||!p[no+strlen(from)]||k+1<fo/12u&&[&]{ u16 q; memcpy(&q,p+12*k+20,2); return q==no+strlen(from); }())){ root=id; ok=true; break; } } } free(b);
       if(!ok)snprintf(j.err,sizeof j.err,"no folder %s",from); else { len+=snprintf(path+len,sizeof path-len,"/%s",from); il+=snprintf(in+il,sizeof in-il,"/%s",from); } }
     if(ok){ for(char*q=path+strlen(out)+1;*q;q++)if(*q=='/'){ *q=0; mkdir(path,0700); *q='/'; } folder(j,root,path,len,in,il,0); } }
+#ifdef POSIX_FADV_DONTNEED
+  posix_fadvise(fd,0,0,POSIX_FADV_DONTNEED);
+#endif
   free(i.win[0]); free(i.win[1]); strcpy(err,j.err); *bytes=j.bytes; for(int k=0;k<j.nseen;k++)free(j.seen[k].path); free(j.seen); delete jp; }
 
 #ifdef MAIN
