@@ -24,7 +24,7 @@ Droidmony starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs ru
 
 - **Several containers.** Keep the phone's and the desktop's HarmonyOS side by side, each with its own apps and data.
 - **GPU graphics.** The interface, its glass effects and WebGL are drawn by the phone's GPU, on 120 Hz screens too.
-- **Sound and cameras.** HarmonyOS uses the phone's speaker, microphone and cameras.
+- **Sound, cameras and sensors.** HarmonyOS uses the phone's speaker, microphone, cameras, flashlight, vibration and motion sensors.
 - **In step with your phone.** Network, SIM status, battery, screen brightness, clock and time zone follow Android.
 - **Install `.hap` apps.** Unsigned ones too: Droidmony signs them on the phone.
 - **Change what is inside.** Edit the model and serial number, open a root shell, read the logs, or start HUAWEI's own recovery.
@@ -38,7 +38,7 @@ These are the next things to work on, in no fixed order. Help is welcome.
 - **Downloads from AppGallery.** It asks for a certificate that only HUAWEI's own devices carry. Signing in with a HUAWEI ID works, and `.hap` files can be installed from Droidmony.
 - **Calls and SMS.** The SIM's status is shown, but HarmonyOS cannot use it to call or text.
 - **Bluetooth, NFC and location.**
-- **Motion sensors, vibration and fingerprint.**
+- **Fingerprint.**
 - **USB.** HarmonyOS does not see devices on the USB port; only keyboards and mice are passed on by Android. Debugging works over Wi-Fi only, and has not been tried in full.
 - **Alarms while the phone sleeps.** HarmonyOS cannot wake Android.
 - **System updates from inside HarmonyOS.** They have not been confirmed to work.
@@ -51,7 +51,7 @@ These are the next things to work on, in no fixed order. Help is welcome.
 
 Each HarmonyOS process is an ordinary Linux process inside the app. What Android's kernel lacks, and the system calls an app may not make, are handled by Droidmony's runtime.
 
-Graphics go to the phone's GPU through Mesa's Turnip driver (Adreno) or PanVK (Mali), with a layer added for HarmonyOS. Drivers of Droidmony's own connect the display, touch, sound, video, cameras, Wi-Fi and SIM to Android.
+Graphics go to the phone's GPU through Mesa's Turnip driver (Adreno) or PanVK (Mali), with a layer added for HarmonyOS. Drivers of Droidmony's own connect the display, touch, sound, video, cameras, sensors, vibration, Wi-Fi and SIM to Android.
 
 More in [docs/how-it-works.md](docs/how-it-works.md).
 

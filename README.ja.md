@@ -24,7 +24,7 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 
 - **複数のコンテナ。** スマホ用とデスクトップ用のHarmonyOSを並べて、アプリもデータも別々に持てます。
 - **GPU描画。** 画面、ガラス表現、WebGLをスマホのGPUで描きます。120Hzの画面にも対応しています。
-- **音とカメラ。** HarmonyOSから、Androidのスピーカー、マイク、カメラを使えます。
+- **音、カメラ、センサー。** HarmonyOSから、Androidのスピーカー、マイク、カメラ、フラッシュライト、振動、モーションセンサーを使えます。
 - **Androidと連動。** ネットワーク、SIMの状態、電池、画面の明るさ、時計、タイムゾーンはAndroidに合わせて変わります。
 - **`.hap` をインストール。** 未署名でも、Droidmonyがスマホ上で署名して入れます。
 - **システムの編集。** 型番やシリアル番号を変えたり、rootシェルやログ、HUAWEI純正のリカバリーを開いたりできます。
@@ -38,7 +38,7 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 - **AppGalleryからのダウンロード。** HUAWEIの実機だけが持つ証明書を求められるため、使えません。HUAWEI IDのログインはできます。アプリは `.hap` ファイルをDroidmonyからインストールできます。
 - **通話とSMS。** SIMの状態は表示されますが、HarmonyOSから電話やSMSは使えません。
 - **Bluetooth、NFC、位置情報。**
-- **モーションセンサー、振動、指紋認証。**
+- **指紋認証。**
 - **USB。** USB端子につないだ機器は、HarmonyOSからは見えません。キーボードとマウスだけは、Android経由で使えます。デバッグはWi-Fi経由だけで、まだ十分に試していません。
 - **スリープ中のアラーム。** HarmonyOSからAndroidのスリープを解除できません。
 - **HarmonyOS内からのシステム更新。** 正しく更新できるかどうかは、まだ確認していません。
@@ -51,7 +51,7 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 
 HarmonyOSのプロセスは、1つずつがアプリの中の普通のLinuxプロセスとして動きます。Androidのカーネルに無い機能や、アプリには許されないシステムコールは、Droidmonyのランタイムが代わりに処理します。
 
-描画はMesaのTurnipドライバ（Adreno）かPanVKドライバ（Mali）にHarmonyOS用の層を重ねて、スマホのGPUに渡します。画面、タッチ、音、動画、カメラ、Wi-Fi、SIMは専用のドライバがAndroidにつなぎます。
+描画はMesaのTurnipドライバ（Adreno）かPanVKドライバ（Mali）にHarmonyOS用の層を重ねて、スマホのGPUに渡します。画面、タッチ、音、動画、カメラ、センサー、振動、Wi-Fi、SIMは専用のドライバがAndroidにつなぎます。
 
 詳しくは [docs/how-it-works.md](docs/how-it-works.md)（英語）へ。
 
