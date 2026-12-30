@@ -272,10 +272,24 @@ class Tests {
             11:22:33:44:55:66  5180       -48   1.23      My [5G] Home                         [WPA2-PSK-CCMP][ESS]
             aa:bb:cc:dd:ee:ff  2437       -62   2.50      客厅 Wi-Fi                           [WPA2-SAE-CCMP][ESS]
             00:11:22:33:44:55  2412       -70   0.50      Open Cafe                            [ESS]
+            32:**:**:**:a0:a8  5745       -55   1.00      Masked AP                            [WPA2-PSK-CCMP][ESS]
         """.trimIndent())
-        assertEquals(3, parsed.size)
-        assertEquals(WifiScan.Ap("My [5G] Home", "11:22:33:44:55:66", 5180, -48, 2, 0), parsed[0])
-        assertEquals(WifiScan.Ap("客厅 Wi-Fi", "aa:bb:cc:dd:ee:ff", 2437, -62, 4, 0), parsed[1])
-        assertEquals(WifiScan.Ap("Open Cafe", "00:11:22:33:44:55", 2412, -70, 0, 0), parsed[2])
+        assertEquals(4, parsed.size)
+        assertEquals(WifiScan.Ap("My [5G] Home", "11:22:33:44:55:66", 5180, -48, 2, 5), parsed[0])
+        assertEquals(WifiScan.Ap("客厅 Wi-Fi", "aa:bb:cc:dd:ee:ff", 2437, -62, 4, 4), parsed[1])
+        assertEquals(WifiScan.Ap("Open Cafe", "00:11:22:33:44:55", 2412, -70, 0, 4), parsed[2])
+        assertEquals("Masked AP", parsed[3].ssid)
+        assertTrue(WifiScan.validBssid(parsed[3].bssid))
+
+        val status = WifiScan.parseCmdStatus("""
+            Wifi is enabled
+            Wifi is connected to "Home 5G"
+            WifiInfo: SSID: "Home 5G", BSSID: 32:**:**:**:a0:a8, Security type: 4, Supplicant state: COMPLETED, Wi-Fi standard: 6, RSSI: -51, Link speed: 866Mbps, Frequency: 5180MHz
+        """.trimIndent())
+        assertEquals(
+            "ssid=Home 5G\nbssid=02:00:00:00:00:00\nrssi=-51\nfreq=5180\nspeed=866\nsecurity=4\nstandard=6\n",
+            status
+        )
+        assertEquals("", WifiScan.parseCmdStatus("Wifi is enabled\nWifi is not connected\n"))
     }
 }

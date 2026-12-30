@@ -93,6 +93,9 @@ class Net {
     try { return wm != null && wm.isWifiEnabled(); } catch (Throwable t) { return false; }
   }
 
+  volatile long lastScanRefreshAt;
+  volatile boolean hasScanData;
+
   /** Called now and then: strength changes without a call. */
   synchronized void radio() {
     StringBuilder w = new StringBuilder();
@@ -122,8 +125,26 @@ class Net {
       if (w.length() == 0 && key() != null) {
         w.append("ssid=").append(ssid).append("\nbssid=").append(bssid).append("\nrssi=").append(rssi).append("\nfreq=").append(i.getFrequency()).append("\nspeed=").append(i.getLinkSpeed()).append("\nsecurity=").append(lock).append("\nstandard=").append(i.getWifiStandard()).append('\n');
       }
+    } else if (wnc != null && ShizukuBridge.isReady()) {
+      String priv = ShizukuBridge.INSTANCE.withService(svc -> {
+        try { return svc.getConnectedWifi(); } catch (Throwable t) { return ""; }
+      });
+      if (priv != null && !priv.isEmpty()) {
+        w.append(priv);
+        for (String line : priv.split("\n")) {
+          if (line.startsWith("ssid=")) ssid = line.substring(5);
+          else if (line.startsWith("bssid=")) bssid = line.substring(6);
+          else if (line.startsWith("security=")) try { lock = Integer.parseInt(line.substring(9)); } catch (NumberFormatException e) { }
+        }
+      }
     } // a kind of login HarmonyOS could not show stays a cable
-    if (w.length() == 0 && !isHostWifiEnabled()) write(out, "wifi_scan", "");
+    if (w.length() == 0 && !isHostWifiEnabled()) {
+      hasScanData = false;
+      write(out, "wifi_scan", "");
+    } else if (!hasScanData && ShizukuBridge.isReady() && SystemClock.elapsedRealtime() - lastScanRefreshAt > 10_000L) {
+      lastScanRefreshAt = SystemClock.elapsedRealtime();
+      refreshScanCacheAsync();
+    }
     String told = droidmony.Link.INSTANCE.wifi(conf, w.toString()); // the user can have HarmonyOS see another network than Android's
     for (String l : told.split("\n")) if (l.startsWith("ssid=")) ssid = l.substring(5); else if (l.startsWith("bssid=")) bssid = l.substring(6); else if (l.startsWith("security=")) try { lock = Integer.parseInt(l.substring(9)); } catch (NumberFormatException e) { }
     if (!told.equals(wifi) || !new File(out, "wifi").exists()) { wifi = told; write(out, "wifi", wifi); }
@@ -175,9 +196,22 @@ class Net {
 
   void refreshScanCache() {
     if (closed) return;
-    if (!isHostWifiEnabled()) { write(out, "wifi_scan", ""); return; }
+    if (!isHostWifiEnabled()) { hasScanData = false; write(out, "wifi_scan", ""); return; }
     List<WifiScan.Ap> aps = collectScanAps();
-    write(out, "wifi_scan", WifiScan.INSTANCE.formatScan(aps, WifiScan.MAX_APS));
+    if (aps.isEmpty() && ShizukuBridge.isReady()) {
+      Boolean started = ShizukuBridge.INSTANCE.withService(svc -> {
+        try { return svc.startWifiScan(); } catch (Throwable t) { return false; }
+      });
+      if (Boolean.TRUE.equals(started)) {
+        SystemClock.sleep(1200);
+        if (closed) return;
+        aps = collectScanAps();
+      }
+    }
+    String text = WifiScan.INSTANCE.formatScan(aps, WifiScan.MAX_APS);
+    hasScanData = !text.isEmpty();
+    write(out, "wifi_scan", text);
+    android.util.Log.i("msh", "wifi scan cache: " + aps.size() + " aps (shizuku=" + ShizukuBridge.isReady() + ")");
   }
 
   private String currentConnectedSsid() {
@@ -202,7 +236,7 @@ class Net {
   /** Handles synchronous D_WIFI commands from drivers/wifi via Main.wifiNext/wifiDone. */
   int handleWifiCmd(int op, int sec, String targetSsid, String targetBssid, String psk) {
     if (op == 1) { // WIFI_OP_SCAN
-      if (!isHostWifiEnabled()) { write(out, "wifi_scan", ""); return 0; }
+      if (!isHostWifiEnabled()) { hasScanData = false; write(out, "wifi_scan", ""); return 0; }
       boolean shizuku = ShizukuBridge.isReady();
       if (!shizuku && !hasLocation()) return -2;
       CountDownLatch latch = new CountDownLatch(1);
@@ -217,12 +251,15 @@ class Net {
         } else if (wm != null) {
           try { started = wm.startScan(); } catch (Throwable t) { }
         }
-        if (started) try { latch.await(2500, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { }
+        if (started) try { latch.await(1500, TimeUnit.MILLISECONDS); } catch (InterruptedException e) { }
       } finally {
         if (activeScan == latch) activeScan = null;
       }
       List<WifiScan.Ap> aps = collectScanAps();
-      write(out, "wifi_scan", WifiScan.INSTANCE.formatScan(aps, WifiScan.MAX_APS));
+      String text = WifiScan.INSTANCE.formatScan(aps, WifiScan.MAX_APS);
+      hasScanData = !text.isEmpty();
+      write(out, "wifi_scan", text);
+      android.util.Log.i("msh", "wifi scan op: " + aps.size() + " aps (shizuku=" + shizuku + ", started=" + started + ")");
       return 0;
     }
     if (op == 2) { // WIFI_OP_CONNECT

@@ -54,11 +54,13 @@ object ShizukuBridge {
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val svc = if (binder != null && binder.pingBinder()) IPrivilegedService.Stub.asInterface(binder) else null
             synchronized(lock) {
-                service = if (binder != null && binder.pingBinder()) IPrivilegedService.Stub.asInterface(binder) else null
+                service = svc
                 binding?.countDown()
                 binding = null
             }
+            android.util.Log.i("msh", "shizuku user service connected: ${svc != null}")
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -67,6 +69,7 @@ object ShizukuBridge {
                 binding?.countDown()
                 binding = null
             }
+            android.util.Log.i("msh", "shizuku user service disconnected")
         }
     }
 
@@ -219,8 +222,14 @@ object ShizukuBridge {
                 }
             }
         }
-        try { latch.await(3, TimeUnit.SECONDS) } catch (_: InterruptedException) { }
-        synchronized(lock) { return service }
+        val ok = try { latch.await(6, TimeUnit.SECONDS) } catch (_: InterruptedException) { false }
+        synchronized(lock) {
+            if (!ok && service == null && binding === latch) {
+                binding = null
+                android.util.Log.w("msh", "shizuku user service bind timeout")
+            }
+            return service
+        }
     }
 
     fun <T> withService(block: (IPrivilegedService) -> T): T? {

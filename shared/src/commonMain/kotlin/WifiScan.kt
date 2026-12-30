@@ -40,6 +40,27 @@ object WifiScan {
         return parts.all { p -> p.length == 2 && p.all { it in '0'..'9' || it in 'a'..'f' } }
     }
 
+    /** Synthesizes a deterministic locally-administered unicast BSSID when an OEM masks MAC bytes with '*'. */
+    fun syntheticBssid(ssid: String, freq: Int): String {
+        var h = 0x811c9dc5.toInt()
+        for (b in "$ssid|$freq".encodeToByteArray()) {
+            h = (h xor (b.toInt() and 0xff)) * 0x01000193
+        }
+        val b3 = (h ushr 16) and 0xff
+        val b4 = (h ushr 8) and 0xff
+        val b5 = h and 0xff
+        val hex = "0123456789abcdef"
+        fun byteHex(v: Int) = "${hex[(v ushr 4) and 0xf]}${hex[v and 0xf]}"
+        return "02:6d:73:${byteHex(b3)}:${byteHex(b4)}:${byteHex(b5)}"
+    }
+
+    fun inferStd(freq: Int): Int = when {
+        freq >= 5945 -> 6
+        freq >= 5000 -> 5
+        freq > 0 -> 4
+        else -> 0
+    }
+
     fun secFromFlags(flags: String): Int {
         val u = flags.uppercase()
         return when {
@@ -82,7 +103,8 @@ object WifiScan {
             val ssid = cleanSsid(ap.ssid)
             if (ssid.isEmpty()) continue
             val rssi = if (ap.rssi >= 0 || ap.rssi < -120) -60 else ap.rssi
-            kept += Ap(ssid, bssid, ap.freq, rssi, ap.sec, ap.std)
+            val std = if (ap.std > 0) ap.std else inferStd(ap.freq)
+            kept += Ap(ssid, bssid, ap.freq, rssi, ap.sec, std)
         }
         kept.sortByDescending { it.rssi }
         val sb = StringBuilder()
@@ -102,16 +124,15 @@ object WifiScan {
 
     fun parseCmdScanResults(output: String): List<Ap> {
         val out = ArrayList<Ap>()
-        val headRegex = Regex("""^([0-9a-fA-F:]{17})\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(.*)$""")
+        val headRegex = Regex("""^([0-9a-fA-F*:]{17})\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(.*)$""")
         for (raw in output.lineSequence()) {
             val line = raw.trimEnd('\r').trim()
             if (line.isEmpty() || line.startsWith("BSSID")) continue
             val m = headRegex.matchEntire(line) ?: continue
-            val bssid = m.groupValues[1].lowercase()
-            if (!validBssid(bssid)) continue
+            val rawBssid = m.groupValues[1].lowercase()
             val freq = m.groupValues[2].toIntOrNull() ?: continue
             val rssi = m.groupValues[3].toIntOrNull() ?: continue
-            var rest = m.groupValues[5].trim()
+            val rest = m.groupValues[5].trim()
             if (rest.isEmpty()) continue
             // Strip contiguous trailing [FLAG] capability groups so '[' inside SSIDs (e.g. "My [5G] Home") stays intact.
             var end = rest.length
@@ -120,9 +141,7 @@ object WifiScan {
                 val open = rest.lastIndexOf('[', end - 1)
                 if (open < 0) break
                 val group = rest.substring(open + 1, end - 1)
-                // Only treat as a capability flag if it doesn't contain nested brackets.
                 if ('[' in group) break
-                // Check whether a whitespace separator or another flag precedes this '['.
                 if (open > 0 && rest[open - 1] != ']' && !rest[open - 1].isWhitespace()) break
                 end = open
                 foundFlags = true
@@ -130,8 +149,32 @@ object WifiScan {
             val flags = if (foundFlags) rest.substring(end).trim() else ""
             val ssid = (if (foundFlags) rest.substring(0, end) else rest).trim()
             if (ssid.isEmpty()) continue
-            out += Ap(ssid, bssid, freq, rssi, secFromFlags(flags), 0)
+            val bssid = when {
+                validBssid(rawBssid) -> rawBssid
+                '*' in rawBssid -> syntheticBssid(ssid, freq)
+                else -> continue
+            }
+            out += Ap(ssid, bssid, freq, rssi, secFromFlags(flags), inferStd(freq))
         }
         return out
+    }
+
+    /** Parses `cmd wifi status` output into /dev/msh/wifi key=value lines, or "" if disconnected. */
+    fun parseCmdStatus(output: String): String {
+        if (output.isEmpty() || "Wifi is not connected" in output || "Wifi is disabled" in output) return ""
+        val ssidMatch = Regex("""Wifi is connected to "([^"]+)"""").find(output)
+            ?: Regex("""\bSSID:\s*"([^"]+)"""").find(output)
+            ?: return ""
+        val ssid = cleanSsid(ssidMatch.groupValues[1])
+        if (ssid.isEmpty() || ssid.equals("<unknown ssid>", ignoreCase = true)) return ""
+        val rawBssid = Regex("""\bBSSID:\s*([0-9a-fA-F*:]{17})""").find(output)?.groupValues?.get(1)?.lowercase() ?: ""
+        val bssid = if (validBssid(rawBssid)) rawBssid else "02:00:00:00:00:00"
+        val rssiRaw = Regex("""\bRSSI:\s*(-?\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: -60
+        val rssi = if (rssiRaw >= 0 || rssiRaw < -120) -60 else rssiRaw
+        val freq = Regex("""\bFrequency:\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 5180
+        val speed = Regex("""\bLink speed:\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 100
+        val sec = Regex("""\b(?:Current security type|Security type):\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 2
+        val std = Regex("""\bWi-Fi standard:\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: inferStd(freq)
+        return "ssid=$ssid\nbssid=$bssid\nrssi=$rssi\nfreq=$freq\nspeed=$speed\nsecurity=$sec\nstandard=$std\n"
     }
 }
