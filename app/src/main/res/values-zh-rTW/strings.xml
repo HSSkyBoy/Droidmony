@@ -481,6 +481,10 @@
     <string name="widest">最大</string>
     <string name="full_screen">全螢幕</string>
     <string name="also_beside_the_camera">鏡頭挖孔周圍也用於顯示</string>
+    <string name="camera_cutout">螢幕挖孔</string>
+    <string name="cutout_auto">跟隨手機</string>
+    <string name="cutout_center">居中挖孔</string>
+    <string name="cutout_none">無</string>
     <string name="glass">毛玻璃效果</string>
     <string name="full">完整</string>
     <string name="less">適中</string>

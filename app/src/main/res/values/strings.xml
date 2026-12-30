@@ -545,6 +545,10 @@
     <string name="widest">Widest</string>
     <string name="full_screen">Full screen</string>
     <string name="also_beside_the_camera">Also beside the camera</string>
+    <string name="camera_cutout">Camera cutout</string>
+    <string name="cutout_auto">Phone</string>
+    <string name="cutout_center">Center hole</string>
+    <string name="cutout_none">None</string>
     <string name="glass">Glass</string>
     <string name="full">Full</string>
     <string name="less">Less</string>

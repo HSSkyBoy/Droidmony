@@ -503,6 +503,10 @@
     <string name="widest">最も広く</string>
     <string name="full_screen">フルスクリーン</string>
     <string name="also_beside_the_camera">カメラ穴の部分も使います</string>
+    <string name="camera_cutout">カメラ穴</string>
+    <string name="cutout_auto">端末標準</string>
+    <string name="cutout_center">中央カメラ穴</string>
+    <string name="cutout_none">なし</string>
     <string name="glass">ガラス表現</string>
     <string name="full">完全版</string>
     <string name="less">控えめ</string>

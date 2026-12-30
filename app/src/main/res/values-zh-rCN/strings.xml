@@ -503,6 +503,10 @@
     <string name="widest">最大</string>
     <string name="full_screen">全屏</string>
     <string name="also_beside_the_camera">摄像头开孔周围也用于显示</string>
+    <string name="camera_cutout">屏幕挖孔</string>
+    <string name="cutout_auto">跟随手机</string>
+    <string name="cutout_center">居中挖孔</string>
+    <string name="cutout_none">无</string>
     <string name="glass">玻璃效果</string>
     <string name="full">完整</string>
     <string name="less">适中</string>
