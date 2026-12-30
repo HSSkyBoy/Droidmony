@@ -6,10 +6,15 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import moe.shizuku.api.BinderContainer
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
 import java.util.concurrent.CountDownLatch
@@ -19,6 +24,7 @@ import java.util.concurrent.TimeUnit
 object ShizukuBridge {
     const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
     const val SHIZUKU_URL = "https://github.com/HSSkyBoy/Shizuku"
+    private const val EXTRA_BINDER = "moe.shizuku.privileged.api.intent.extra.BINDER"
     private const val REQ_CODE = 0x5348
 
     enum class Status { NOT_INSTALLED, NOT_RUNNING, NEEDS_PERMISSION, READY }
@@ -26,9 +32,12 @@ object ShizukuBridge {
     @Volatile private var app: Context? = null
     @Volatile private var primary = false
     @Volatile private var initialized = false
+    @Volatile private var receiverRegistered = false
     @Volatile private var service: IPrivilegedService? = null
     @Volatile private var binding: CountDownLatch? = null
     private val lock = Any()
+    private val syncLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     /** Incremented whenever binder or permission state changes so Compose pages recompose. */
     var version by mutableIntStateOf(0)
@@ -62,15 +71,17 @@ object ShizukuBridge {
     }
 
     private fun bump() {
-        try { version++ } catch (_: Throwable) { }
+        val inc = Runnable { try { version++ } catch (_: Throwable) { } }
+        if (Looper.myLooper() == Looper.getMainLooper()) inc.run() else mainHandler.post(inc)
     }
 
     @JvmStatic fun init(context: Context, isPrimary: Boolean) {
         if (initialized) return
+        val appCtx = context.applicationContext ?: context
         synchronized(lock) {
             if (initialized) return
             initialized = true
-            app = context.applicationContext
+            app = appCtx
             primary = isPrimary
             try {
                 Shizuku.addBinderReceivedListenerSticky(receivedListener)
@@ -80,28 +91,63 @@ object ShizukuBridge {
                 android.util.Log.w("msh", "shizuku init: $e")
             }
         }
-        if (!isPrimary) syncBinder(context)
+        if (!isPrimary) syncBinder(appCtx)
     }
 
+    /**
+     * Pulls the Shizuku binder into non-provider processes (such as :home) without gating on PackageManager
+     * visibility (so Hide My Applist, Sui, and OEM app-list restrictions cannot block binder delivery) and
+     * registers ShizukuProvider's broadcast receiver at most once to avoid receiver leaks.
+     */
     @JvmStatic fun syncBinder(context: Context) {
-        if (primary) return
-        try {
-            if (!Shizuku.pingBinder() && isInstalled(context)) {
-                ShizukuProvider.requestBinderForNonProviderProcess(context)
+        if (primary || Shizuku.pingBinder()) return
+        val appCtx = context.applicationContext ?: context
+        synchronized(syncLock) {
+            if (Shizuku.pingBinder()) return
+            try {
+                if (!receiverRegistered) {
+                    ShizukuProvider.requestBinderForNonProviderProcess(appCtx)
+                    receiverRegistered = true
+                    if (Shizuku.pingBinder()) bump()
+                } else {
+                    pullBinder(appCtx)
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("msh", "shizuku syncBinder: $e")
             }
-        } catch (e: Throwable) {
-            android.util.Log.w("msh", "shizuku syncBinder: $e")
         }
     }
 
-    @JvmStatic fun isInstalled(context: Context): Boolean = try {
-        context.packageManager.getPackageInfo(SHIZUKU_PKG, 0) != null
-    } catch (_: Throwable) {
-        false
+    @Suppress("DEPRECATION", "RestrictedApi")
+    private fun pullBinder(context: Context) {
+        val uri = Uri.parse("content://${context.packageName}.shizuku")
+        val reply = try {
+            context.contentResolver.call(uri, ShizukuProvider.METHOD_GET_BINDER, null, Bundle())
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        reply.classLoader = BinderContainer::class.java.classLoader
+        val container = if (Build.VERSION.SDK_INT >= 33) {
+            reply.getParcelable(EXTRA_BINDER, BinderContainer::class.java)
+        } else {
+            reply.getParcelable(EXTRA_BINDER)
+        }
+        val binder = container?.binder ?: return
+        if (binder.pingBinder()) {
+            Shizuku.onBinderReceived(binder, context.packageName)
+            bump()
+        }
     }
 
-    @JvmStatic fun status(context: Context): Status = try {
-        if (!Shizuku.pingBinder()) syncBinder(context)
+    @JvmStatic fun isInstalled(context: Context): Boolean {
+        val pm = context.packageManager
+        try { if (pm.getPackageInfo(SHIZUKU_PKG, 0) != null) return true } catch (_: Throwable) { }
+        try { if (pm.getApplicationInfo(SHIZUKU_PKG, 0) != null) return true } catch (_: Throwable) { }
+        try { if (pm.getPermissionInfo(ShizukuProvider.PERMISSION, 0) != null) return true } catch (_: Throwable) { }
+        return false
+    }
+
+    @JvmStatic fun peekStatus(context: Context): Status = try {
         if (Shizuku.pingBinder() && !Shizuku.isPreV11()) {
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) Status.READY else Status.NEEDS_PERMISSION
         } else if (isInstalled(context)) {
@@ -109,8 +155,14 @@ object ShizukuBridge {
         } else {
             Status.NOT_INSTALLED
         }
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+        android.util.Log.w("msh", "shizuku status: $e")
         if (isInstalled(context)) Status.NOT_RUNNING else Status.NOT_INSTALLED
+    }
+
+    @JvmStatic fun status(context: Context): Status {
+        if (!Shizuku.pingBinder()) syncBinder(context)
+        return peekStatus(context)
     }
 
     @JvmStatic fun isReady(): Boolean = try {

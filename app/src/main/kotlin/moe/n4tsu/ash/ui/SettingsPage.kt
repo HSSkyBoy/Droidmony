@@ -18,11 +18,10 @@ import kotlinx.coroutines.*
     val sizes by produceState(emptyMap<String, Long>(), l.devices.map { it.id }) { val m = LinkedHashMap<String, Long>(); for (d in l.devices) { m[d.id] = withContext(Dispatchers.IO) { Installer.size(c, Store.folder(c, d.id)) }; value = LinkedHashMap(m) } }
     val own = remember { Limits.maker(c) }; val yes = allowed(true); val no = allowed(false)
     val shizukuVer = ShizukuBridge.version
-    var shizukuStatus by remember(shizukuVer) { mutableStateOf(ShizukuBridge.status(c)) }
-    LaunchedEffect(Unit) {
+    var shizukuStatus by remember { mutableStateOf(ShizukuBridge.peekStatus(c)) }
+    LaunchedEffect(shizukuVer) {
         while (true) {
-            ShizukuBridge.syncBinder(c)
-            shizukuStatus = ShizukuBridge.status(c)
+            shizukuStatus = withContext(Dispatchers.IO) { ShizukuBridge.status(c) }
             delay(1000)
         }
     }

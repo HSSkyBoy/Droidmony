@@ -7,3 +7,5 @@
 -keep interface moe.n4tsu.ash.IPrivilegedService { *; }
 -keep class moe.n4tsu.ash.IPrivilegedService$* { *; }
 -keep class rikka.shizuku.** { *; }
+-keep class rikka.sui.** { *; }
+-keep class moe.shizuku.** { *; }
