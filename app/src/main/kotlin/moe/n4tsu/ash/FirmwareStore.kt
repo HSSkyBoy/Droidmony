@@ -199,14 +199,14 @@ object FirmwareStore {
         }
     }
 
-    private fun pendingValues(fileName: String? = null) = ContentValues().apply {
+    private fun pendingValues(fileName: String? = null, withExpiry: Boolean = true) = ContentValues().apply {
         if (fileName != null) {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
             put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
             put(MediaStore.MediaColumns.RELATIVE_PATH, PUBLIC_DIR)
         }
         put(MediaStore.MediaColumns.IS_PENDING, 1)
-        put(MediaStore.MediaColumns.DATE_EXPIRES, System.currentTimeMillis() / 1000 + PENDING_TTL_SEC)
+        if (withExpiry) put(MediaStore.MediaColumns.DATE_EXPIRES, System.currentTimeMillis() / 1000 + PENDING_TTL_SEC)
     }
 
     private interface CacheHandle : Firmware.DownloadSink {
@@ -219,14 +219,17 @@ object FirmwareStore {
         val savedUri = if (mf.isFile) Settings(Store.read(mf))["uri"].takeIf { it.startsWith("content://") }?.let(Uri::parse) else null
         if (savedUri != null) {
             try {
-                if (resolver.update(savedUri, pendingValues(), null, null) > 0) {
+                val updated = try { resolver.update(savedUri, pendingValues(withExpiry = true), null, null) }
+                catch (_: Exception) { resolver.update(savedUri, pendingValues(withExpiry = false), null, null) }
+                if (updated > 0) {
                     resolver.openFileDescriptor(savedUri, "rw")?.let { return MediaSink(c, savedUri, it) }
                 }
                 mf.delete()
             } catch (_: Exception) { mf.delete() }
         }
         try {
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, pendingValues(fileName))
+            val uri = try { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, pendingValues(fileName, withExpiry = true)) }
+            catch (_: Exception) { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, pendingValues(fileName, withExpiry = false)) }
             if (uri != null) {
                 val pfd = resolver.openFileDescriptor(uri, "rw")
                 if (pfd != null) return MediaSink(c, uri, pfd)
@@ -285,7 +288,15 @@ object FirmwareStore {
         }
         override fun commit() {
             close()
-            c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val cv = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+                putNull(MediaStore.MediaColumns.DATE_EXPIRES)
+            }
+            try {
+                c.contentResolver.update(uri, cv, null, null)
+            } catch (_: Exception) {
+                c.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            }
         }
         override fun abort() {
             close()

@@ -124,7 +124,7 @@ import kotlinx.coroutines.*
                 if (scan.packages.isNotEmpty()) {
                     Group(t(R.string.saved_firmware_list)) {
                         for (pkg in scan.packages) {
-                            val on = f?.name == pkg.name && (f.uri == pkg.uri || f.file == pkg.file)
+                            val on = f?.name == pkg.name && ((f.uri != null && f.uri == pkg.uri) || (f.file != null && f.file == pkg.file))
                             pick(if (pkg.pack.offer?.kind == "pc") R.drawable.ic_laptop_mac else R.drawable.ic_phone_android, "${hint0(pkg.pack)} (${pkg.pack.offer?.version ?: pkg.pack.version})", "${Meter.size(pkg.size)} · ${pkg.location}", on) { wrong = null; file = pkg.toFirm() }
                         }
                     }

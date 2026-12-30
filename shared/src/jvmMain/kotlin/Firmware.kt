@@ -114,11 +114,15 @@ object Firmware {
 
     fun cacheName(offer: Offer?, pack: Pack?, url: String): String {
         val known = offer?.id ?: pack?.offer?.id
-        val raw = known ?: pack?.let { "${it.model.substringBefore(';')}-${it.version}" } ?: run {
+        val raw = known ?: run {
             val clean = url.trim()
-            val h = if (clean.isNotEmpty()) MessageDigest.getInstance("SHA-256").digest(clean.toByteArray()).take(4).joinToString("") { "%02x".format(it) } else ""
-            val leaf = clean.substringBefore('?').substringAfterLast('/').removeSuffix(".zip").filter { it.isLetterOrDigit() || it in "._-" }
-            listOf(h, leaf).filter { it.isNotEmpty() }.joinToString("_")
+            if (clean.isNotEmpty()) {
+                val h = MessageDigest.getInstance("SHA-256").digest(clean.toByteArray()).take(4).joinToString("") { "%02x".format(it) }
+                val leaf = clean.substringBefore('?').substringAfterLast('/').removeSuffix(".zip").filter { it.isLetterOrDigit() || it in "._-" }
+                if (leaf.isNotEmpty() && !leaf.equals("update_full_base", true)) "${h}_$leaf" else h
+            } else {
+                pack?.let { "${it.model.substringBefore(';')}-${it.version}" }.orEmpty()
+            }
         }
         val safe = raw.filter { it.isLetterOrDigit() || it in "._-" }.ifEmpty { "firmware" }
         return "Droidmony_${safe}_update_full_base.zip"

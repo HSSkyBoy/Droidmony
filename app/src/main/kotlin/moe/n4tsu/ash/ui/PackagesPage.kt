@@ -42,6 +42,7 @@ import kotlinx.coroutines.*
         }
     }
 
+    val busy = Installer.jobs.any { it.running }
     val totalBytes = scan.packages.sumOf { it.size } + scan.partials.sumOf { it.downloaded }
     Page(
         t(R.string.local_firmware_packages),
@@ -82,7 +83,7 @@ import kotlinx.coroutines.*
                             "$model ($ver)",
                             "${Meter.size(pkg.size)} · ${pkg.location}\n${pkg.name}",
                             end = if (pkg.deletable) ({
-                                IconButton({ dropPkg = pkg }, shapes = IconButtonDefaults.shapes()) { Sign(R.drawable.ic_delete, t(R.string.delete_device)) }
+                                IconButton({ dropPkg = pkg }, enabled = !busy, shapes = IconButtonDefaults.shapes()) { Sign(R.drawable.ic_delete, t(R.string.delete_device)) }
                             }) else null
                         ) { createFrom(pkg.key) }
                     }
@@ -96,7 +97,7 @@ import kotlinx.coroutines.*
                             pt.fileName,
                             t(R.string.resume_progress_line, Meter.size(pt.downloaded), Meter.size(pt.total))
                         )
-                        tap(R.drawable.ic_delete, t(R.string.discard_partial_download), pt.fileName, danger = true) { dropPart = pt }
+                        tap(R.drawable.ic_delete, t(R.string.discard_partial_download), pt.fileName, enabled = !busy, danger = true) { dropPart = pt }
                     }
                 }
             }

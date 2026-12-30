@@ -118,10 +118,13 @@ class NetTest {
             val woPack = woSink.use { Firmware.download(s5, it, woMeta, url, s5.etag) }
             assertEquals("pura70-7.0.0.107", woPack.offer?.id)
             assertTrue(woDest.isFile); assertFalse(woPart.exists())
-            assertNotEquals(
-                Firmware.cacheName(null, null, "https://update.dbankcdn.com/a/update_full_base.zip"),
-                Firmware.cacheName(null, null, "https://update.dbankcdn.com/b/update_full_base.zip"),
-            )
+            val customA = "https://update.dbankcdn.com/a/update_full_base.zip"
+            val customB = "https://update.dbankcdn.com/b/update_full_base.zip"
+            val customName = Firmware.cacheName(null, null, customA)
+            assertNotEquals(customName, Firmware.cacheName(null, null, customB))
+            assertFalse("_update_full_base_update_full_base" in customName)
+            val customPack = droidmony.Pack("ALN-AL00", "20500100", 0L, 0L, 0L)
+            assertEquals(customName, Firmware.cacheName(null, customPack, customA))
 
             // 6. FileSource.close() closes underlying channel and closer
             val tmp = java.io.File(dir, "close.bin").apply { writeBytes(byteArrayOf(1, 2, 3)) }

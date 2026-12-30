@@ -24,20 +24,21 @@ class LanDrop(private val c: Context, private val ttlMs: Long = 10 * 60_000L) : 
     private val uploading = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     @Volatile private var activeSock: Socket? = null
+    @Volatile private var deadline: Long = System.currentTimeMillis() + ttlMs
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     var open by mutableStateOf(true); private set
     var activeFile by mutableStateOf<String?>(null); private set
     var activeProgress by mutableFloatStateOf(0f); private set
-    var expiresAt by mutableLongStateOf(System.currentTimeMillis() + ttlMs); private set
+    var expiresAt by mutableLongStateOf(deadline); private set
     val files = mutableStateListOf<Received>()
 
     init {
         pool.execute { while (!closed.get()) { val s = try { server.accept() } catch (_: IOException) { break }; pool.execute { s.use { handle(it) } } } }
-        pool.execute { while (!closed.get()) { try { Thread.sleep(1000) } catch (_: InterruptedException) { break }; if (!uploading.get() && System.currentTimeMillis() >= expiresAt) { close(); break } } }
+        pool.execute { while (!closed.get()) { try { Thread.sleep(1000) } catch (_: InterruptedException) { break }; if (!uploading.get() && System.currentTimeMillis() >= deadline) { close(); break } } }
     }
 
-    private fun touch() { val t = System.currentTimeMillis() + ttlMs; main.post { expiresAt = t } }
+    private fun touch() { val t = System.currentTimeMillis() + ttlMs; deadline = t; main.post { expiresAt = t } }
 
     private fun handle(sock: Socket) {
         sock.soTimeout = 30_000
@@ -54,15 +55,17 @@ class LanDrop(private val c: Context, private val ttlMs: Long = 10 * 60_000L) : 
 
     private fun receive(sock: Socket, inp: InputStream, out: OutputStream, up: LanHttp.Route.Upload) {
         if (!uploading.compareAndSet(false, true)) throw LanHttp.HttpError(409, "Busy")
-        val stamp = System.currentTimeMillis().toString(36)
-        val part = File(dir, "$stamp-${up.fileName}.part"); val dest = File(dir, "$stamp-${up.fileName}")
-        val root = dir.canonicalFile.path + File.separator
-        if (!dest.canonicalFile.path.startsWith(root)) { uploading.set(false); throw LanHttp.HttpError(400, "Bad path") }
-        activeSock = sock
+        var part: File? = null
         try {
+            val stamp = System.currentTimeMillis().toString(36)
+            val p = File(dir, "$stamp-${up.fileName}.part"); val dest = File(dir, "$stamp-${up.fileName}")
+            val root = dir.canonicalFile.path + File.separator
+            if (!dest.canonicalFile.path.startsWith(root)) throw LanHttp.HttpError(400, "Bad path")
+            part = p
+            activeSock = sock
             if (Installer.free(c) < up.contentLength + (512L shl 20)) throw LanHttp.HttpError(507, "Not enough storage")
             main.post { activeFile = up.fileName; activeProgress = 0f }
-            FileOutputStream(part).use { fos ->
+            FileOutputStream(p).use { fos ->
                 val buf = ByteArray(1 shl 17); var got = 0L; var last = 0L
                 while (got < up.contentLength) {
                     if (closed.get()) throw IOException("closed")
@@ -70,17 +73,17 @@ class LanDrop(private val c: Context, private val ttlMs: Long = 10 * 60_000L) : 
                     if (n < 0) throw EOFException("cut off")
                     fos.write(buf, 0, n); got += n
                     val now = System.nanoTime()
-                    if (now - last > 120_000_000L) { last = now; val p = got.toFloat() / up.contentLength; main.post { activeProgress = p } }
+                    if (now - last > 120_000_000L) { last = now; val pct = got.toFloat() / up.contentLength; main.post { activeProgress = pct } }
                 }
                 fos.flush(); fos.fd.sync()
             }
-            try { Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
-            catch (_: java.nio.file.AtomicMoveNotSupportedException) { Files.move(part.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+            try { Files.move(p.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE) }
+            catch (_: java.nio.file.AtomicMoveNotSupportedException) { Files.move(p.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING) }
             touch()
             main.post { files.add(Received(dest, up.fileName, up.contentLength)) }
             reply(out, 200, "OK", "application/json; charset=utf-8", "{\"ok\":true}".toByteArray())
         } finally {
-            activeSock = null; part.delete(); uploading.set(false); main.post { activeFile = null; activeProgress = 0f }
+            activeSock = null; part?.delete(); uploading.set(false); main.post { activeFile = null; activeProgress = 0f }
         }
     }
 
@@ -96,12 +99,12 @@ class LanDrop(private val c: Context, private val ttlMs: Long = 10 * 60_000L) : 
             "<style>:root{color-scheme:light dark;font-family:system-ui,sans-serif}body{max-width:520px;margin:48px auto;padding:0 20px}" +
             "#box{border:2px dashed #8886;border-radius:24px;padding:42px 20px;text-align:center;cursor:pointer}#box.on{border-color:#4a7dff;background:#4a7dff14}" +
             "progress{width:100%;height:10px;margin-top:16px}.r{margin-top:10px;font-size:14px;word-break:break-all}</style>" +
-            "<h2>Droidmony</h2><p>$title</p><div id=\"box\" onclick=\"f.click()\">$hint<input id=\"f\" type=\"file\" multiple accept=\".hap,.hsp,.app\" hidden></div>" +
+            "<h2>Droidmony</h2><p>$title</p><div id=\"box\" onclick=\"f.click()\">$hint</div><input id=\"f\" type=\"file\" multiple accept=\".hap,.hsp,.app\" hidden>" +
             "<progress id=\"bar\" value=\"0\" max=\"100\" hidden></progress><div id=\"list\"></div><script>" +
             "const tok=new URLSearchParams(location.search).get('token')||'';if(history.replaceState)history.replaceState(null,'','/');" +
             "const box=document.getElementById('box'),f=document.getElementById('f'),bar=document.getElementById('bar'),list=document.getElementById('list');" +
             "box.ondragover=e=>{e.preventDefault();box.classList.add('on')};box.ondragleave=()=>box.classList.remove('on');" +
-            "box.ondrop=e=>{e.preventDefault();box.classList.remove('on');send(e.dataTransfer.files)};f.onchange=()=>send(f.files);" +
+            "box.ondrop=e=>{e.preventDefault();box.classList.remove('on');send(Array.from(e.dataTransfer.files))};f.onchange=()=>{const fs=Array.from(f.files);f.value='';send(fs)};" +
             "async function send(fs){for(const x of fs){const r=document.createElement('div');r.className='r';r.textContent=x.name+' …';list.prepend(r);bar.hidden=false;bar.value=0;" +
             "await new Promise(d=>{const q=new XMLHttpRequest();q.open('POST','/upload?name='+encodeURIComponent(x.name));q.setRequestHeader('X-Token',tok);" +
             "q.upload.onprogress=e=>{if(e.lengthComputable)bar.value=Math.round(e.loaded*100/e.total)};" +
