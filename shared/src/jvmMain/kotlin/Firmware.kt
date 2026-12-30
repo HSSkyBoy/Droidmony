@@ -346,6 +346,13 @@ object Firmware {
         }
         // the loader takes every driver the folder names: those for HUAWEI's GPUs are put aside, whatever number they have. One of a former run is in `aside` already
         val icd = "vendor/etc/vulkan/icd.d"; if (sure && now.any { it.startsWith("$icd/") }) for (n in listOf(File(root, icd), File(aside, icd)).flatMap { it.list()?.toList() ?: emptyList() }.toSortedSet()) { val p = "$icd/$n"; if (!n.endsWith(".json") || p in now || way(p)?.path?.startsWith(root.path + "/") != true) continue; now += p; save(now + was); away(p, false) }
+        // On native HVGR hosts, keep a renamed copy of the firmware's stock buffer VDI so gralloc.cc can probe its BufferHandle reserve[] layout.
+        if (nativeHvgr) {
+            val origBuf = File(aside, "vendor/lib64/passthrough/indirect/libdisplay_buffer_vdi_impl.z.so")
+            val hwBuf = "vendor/lib64/passthrough/indirect/libdisplay_buffer_vdi_hw.z.so"
+            val dstBuf = if (origBuf.isFile) way(hwBuf) else null
+            if (dstBuf != null) { dstBuf.parentFile?.mkdirs(); put(dstBuf, origBuf.canExecute()) { o -> origBuf.inputStream().use { it.copyTo(o) } }; now += hwBuf; if (hwBuf !in was) save(now + was) }
+        }
         val speech = "system/$strategy"
         val policy = "vendor/etc/audio/audio_policy_config.xml"
         fun sound(xml: String): String {

@@ -79,9 +79,9 @@ void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u
 static bool hvgr_seen;
 static bool has(const char*s,const char*k){ for(;*s;s++){ const char*a=s,*b=k; while(*b&&*a==*b)a++,b++; if(!*b)return true; } return false; }
 static bool rs_trace(const char*g){ static int is_rs; if(!is_rs)is_rs=(prog&&eq(prog,"/system/bin/render_service"))?1:-1; if(is_rs<0||!g)return false;
-  if(pre(g,"/dev/"))return !pre(g,"/dev/binder")&&!pre(g,"/dev/hwbinder")&&!pre(g,"/dev/vndbinder")&&!eq(g,"/dev/null")&&!eq(g,"/dev/urandom")&&!eq(g,"/dev/random")&&!eq(g,"/dev/ashmem")&&!eq(g,"/dev/kmsg")&&!pre(g,"/dev/unix/")&&!pre(g,"/dev/memcg");
-  if(pre(g,"/sys/"))return !pre(g,"/sys/devices/system/cpu")&&!pre(g,"/sys/fs/selinux");
-  return has(g,"vulkan")||has(g,"icd")||has(g,"hvgr")||has(g,"maleoon")||has(g,"gralloc")||has(g,"libEGL")||has(g,"libGLES")||has(g,"display_buffer")||has(g,"bisheng"); }
+  if(pre(g,"/dev/"))return !pre(g,"/dev/binder")&&!pre(g,"/dev/hwbinder")&&!pre(g,"/dev/vndbinder")&&!eq(g,"/dev/null")&&!eq(g,"/dev/urandom")&&!eq(g,"/dev/random")&&!eq(g,"/dev/ashmem")&&!eq(g,"/dev/kmsg")&&!pre(g,"/dev/unix/")&&!pre(g,"/dev/memcg")&&!pre(g,"/dev/__parameters__/")&&!eq(g,"/dev/access_token_id")&&!eq(g,"/dev/code_sign");
+  if(pre(g,"/sys/"))return !pre(g,"/sys/devices/system/cpu")&&!pre(g,"/sys/fs/selinux")&&!pre(g,"/sys/kernel/mm/");
+  return has(g,"vulkan")||has(g,"icd")||has(g,"hvgr")||has(g,"maleoon")||has(g,"gralloc")||has(g,"libEGL")||has(g,"libGLES")||has(g,"display_")||has(g,"bisheng"); }
 // ---- programs ---- a new program is this runtime again, with the HarmonyOS program as its argument
 static i64 do_exec(const char*g,char**av,char**ev){ Path p; int e=tr(g,p); if(e)return e; if(eq(g,"/proc/self/exe"))return -ENOENT; i64 fd=sc(N_openat,-100,(u64)p.p,02000000); if(fd<0)return fd; char h[128]; i64 n=sc(N_pread,fd,(u64)h,127,0); u32 st[32]; i64 q=sc(N_fstat,fd,(u64)st); sc(N_close,fd); if(q<0||!(st[4]&0111))return -13; if(n<4)return -8; h[n]=0;
   static char exe[256]; if(!exe[0]){ i64 k=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)exe,255); if(k<=0)return -ENOENT; }
@@ -136,7 +136,11 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 5: case 6: case 8: case 9: case 11: case 12: case 14: case 15:{ P(0); if(pre((const char*)x[1],"security."))return label(nr,(u64)p0.p,x);  return sc(nr,(u64)p0.p,x[1],x[2],x[3],x[4]); }
   case 7: case 10: return x[1]&&pre((const char*)x[1],"security.")?label(nr,x[0],x):sc(nr,x[0],x[1],x[2],x[3],x[4]);
   case 17:{ i64 r=sc(17,x[0],x[1]); if(r<=0)return r; r=back((char*)x[0],r-1); ((char*)x[0])[r]=0; return r+1; }
-  case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; r=sc(29,x[0],x[1],x[2]);
+  case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r;
+    u32 sq[3]={}; const bool softq=(u32)x[1]==0xc0105102u&&x[2]>=4096&&__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)&&dev_hvgr(x[0]);
+    if(softq)memcpy(sq,(const void*)x[2],12);
+    r=sc(29,x[0],x[1],x[2]);
+    if(softq){ static u32 nq; if(__atomic_fetch_add(&nq,1,__ATOMIC_RELAXED)<16)say("msh: hvgr softq prog=%s pid=%d dir=%d entry_size=%d nums=%d = %d\n",prog?prog:"?",(u64)sc(N_getpid),(u64)sq[0],(u64)sq[1],(u64)sq[2],r); }
     if(__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)){ static u32 na,ne; u32 cmd=(u32)x[1]; bool err=r<0&&r!=-EAGAIN&&r!=-EINTR;
       // Optional HarmonyOS 6 (CONFIG_LIBLINUX / 2D MCU / GPU info) DM ioctls absent on 4.x/EMUI 5.10 kernels.
       bool opt=r==-EINVAL&&(cmd==0xc0205107u||cmd==0xc0045108u||cmd==0x40045109u||cmd==0xc080510au);
@@ -184,7 +188,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
     if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; i64 r=sc(56,x[0],(u64)p1.p,x[2],x[3]);
     if(r==-13&&(x[2]&3)&&g&&eq(g,"/dev/ion")){ r=sc(56,x[0],(u64)p1.p,x[2]&~3ul,x[3]); static u32 ni; if(__atomic_fetch_add(&ni,1,__ATOMIC_RELAXED)<10)say("msh: open /dev/ion (ro) prog=%s pid=%d = %d\n",prog?prog:"?",(u64)sc(N_getpid),r); }
     else if(g&&(pre(g,"/dev/hvgr")||pre(g,"/dev/dma_heap/"))){ if(r>=0&&pre(g,"/dev/hvgr"))__atomic_store_n(&hvgr_seen,true,__ATOMIC_RELEASE); static u32 nh; if(__atomic_fetch_add(&nh,1,__ATOMIC_RELAXED)<20)say("msh: open %s prog=%s pid=%d fl=%x = %d\n",g,prog?prog:"?",(u64)sc(N_getpid),x[2],r); }
-    else if(g&&rs_trace(g)){ static u32 nr; if(__atomic_fetch_add(&nr,1,__ATOMIC_RELAXED)<80)say("msh: rs open %s = %d\n",g,r); }
+    else if(g&&rs_trace(g)){ static u32 nr; if(__atomic_fetch_add(&nr,1,__ATOMIC_RELAXED)<120)say("msh: rs open %s = %d\n",g,r); }
     return r; }
   case 437:{ P(1); return sc(437,x[0],(u64)p1.p,x[2],x[3]); }
   case 78:{ const char*g=(const char*)x[1]; if(eq(g,"/proc/self/exe")){ extern const char*prog; u64 l=strlen(prog); if(l>x[3])l=x[3]; memcpy((void*)x[2],prog,l); return l; } P(1); if(lent(x[0],p1.p))return -EINVAL; i64 r=sc(78,x[0],(u64)p1.p,x[2],x[3]); return r>0?back((char*)x[2],r):r; }
