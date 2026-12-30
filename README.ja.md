@@ -24,7 +24,7 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 
 - **複数のコンテナ。** スマホ用とデスクトップ用のHarmonyOSを並べて、アプリもデータも別々に持てます。
 - **GPU描画。** 画面、ガラス表現、WebGLをスマホのGPUで描きます。120Hzの画面にも対応しています。
-- **音、カメラ、センサー。** HarmonyOSから、Androidのスピーカー、マイク、カメラ、フラッシュライト、振動、モーションセンサーを使えます。
+- **音、カメラ、センサー、位置情報。** HarmonyOSから、Androidのスピーカー、マイク、カメラ、フラッシュライト、振動、モーションセンサー、位置情報を使えます。
 - **Androidと連動。** ネットワーク、SIMの状態、電池、画面の明るさ、時計、タイムゾーンはAndroidに合わせて変わります。
 - **`.hap` をインストール。** 未署名でも、Droidmonyがスマホ上で署名して入れます。
 - **システムの編集。** 型番やシリアル番号を変えたり、rootシェルやログ、HUAWEI純正のリカバリーを開いたりできます。
@@ -37,7 +37,7 @@ Droidmonyは、HUAWEI純正のHarmonyOS 7をAndroidスマホで起動します�
 - **AdrenoとMali以外のGPU。** XclipseやPowerVRを積んだスマホと、G57・G68・G77・G78などの古いMaliではまだ動きません（[一覧](docs/mali.md)）。
 - **AppGalleryからのダウンロード。** HUAWEIの実機だけが持つ証明書を求められるため、使えません（[理由](docs/appgallery.ja.md)）。HUAWEI IDのログインはできます。アプリは `.hap` ファイルをDroidmonyからインストールできます。
 - **通話とSMS。** SIMの状態は表示されますが、HarmonyOSから電話やSMSは使えません。
-- **Bluetooth、NFC、位置情報。**
+- **Bluetooth、NFC。**
 - **指紋認証。**
 - **USB。** USB端子につないだ機器は、HarmonyOSからは見えません。キーボードとマウスだけは、Android経由で使えます。デバッグはWi-Fi経由だけで、まだ十分に試していません。
 - **スリープ中のアラーム。** HarmonyOSからAndroidのスリープを解除できません。

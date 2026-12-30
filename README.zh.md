@@ -24,7 +24,7 @@ Droidmony 可以在 Android 手机上启动 HUAWEI 原版的 HarmonyOS 7。程�
 
 - **多个容器。** 手机版和桌面版 HarmonyOS 可以并存，应用和数据各自独立。
 - **GPU 渲染。** 画面、玻璃效果和 WebGL 都由手机的 GPU 绘制，并支持 120 Hz 屏幕。
-- **声音、相机与传感器。** HarmonyOS 可以使用 Android 的扬声器、麦克风、相机、手电筒、振动和运动传感器。
+- **声音、相机、传感器与定位。** HarmonyOS 可以使用 Android 的扬声器、麦克风、相机、手电筒、振动、运动传感器和定位。
 - **与 Android 同步。** 网络、SIM 卡状态、电量、屏幕亮度、时间和时区会随 Android 变化。
 - **安装 `.hap`。** 未签名的包也可以安装，Droidmony 会在手机上为它签名。
 - **编辑系统。** 可以更改型号和序列号，打开 root Shell、日志以及 HUAWEI 原装的恢复模式。
@@ -37,7 +37,7 @@ Droidmony 可以在 Android 手机上启动 HUAWEI 原版的 HarmonyOS 7。程�
 - **Adreno 和 Mali 以外的 GPU。** 搭载 Xclipse 或 PowerVR 的手机，以及 G57、G68、G77、G78 等较旧的 Mali GPU（[列表](docs/mali.md)），还无法运行 HarmonyOS。
 - **从 AppGallery 下载应用。** 它要求提供只有 HUAWEI 真机才有的证书，因此无法使用（[原因说明](docs/appgallery.zh.md)）。HUAWEI ID 可以登录，应用可以通过 Droidmony 安装 `.hap` 文件。
 - **通话和短信。** 可以显示 SIM 卡状态，但无法在 HarmonyOS 中打电话或收发短信。
-- **蓝牙、NFC 和定位。**
+- **蓝牙和 NFC。**
 - **指纹识别。**
 - **USB。** HarmonyOS 无法识别连接到 USB 接口的设备，只有键盘和鼠标可以通过 Android 使用。调试只能通过 Wi-Fi 进行，且尚未充分测试。
 - **休眠时的闹钟。** HarmonyOS 无法唤醒休眠中的 Android。
