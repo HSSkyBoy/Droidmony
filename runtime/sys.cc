@@ -137,10 +137,16 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 7: case 10: return x[1]&&pre((const char*)x[1],"security.")?label(nr,x[0],x):sc(nr,x[0],x[1],x[2],x[3],x[4]);
   case 17:{ i64 r=sc(17,x[0],x[1]); if(r<=0)return r; r=back((char*)x[0],r-1); ((char*)x[0])[r]=0; return r+1; }
   case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; r=sc(29,x[0],x[1],x[2]);
-    if(__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)){ static u32 na,ne; bool err=r<0&&r!=-EAGAIN&&r!=-EINTR;
-      if((__atomic_load_n(&na,__ATOMIC_RELAXED)<20||(err&&__atomic_load_n(&ne,__ATOMIC_RELAXED)<40))&&dev_hvgr(x[0])){
-        bool log=__atomic_fetch_add(&na,1,__ATOMIC_RELAXED)<20||(err&&__atomic_fetch_add(&ne,1,__ATOMIC_RELAXED)<40);
-        if(log)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)(u32)x[1],r); } }
+    if(__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)){ static u32 na,ne; u32 cmd=(u32)x[1]; bool err=r<0&&r!=-EAGAIN&&r!=-EINTR;
+      // Optional HarmonyOS 6 (CONFIG_LIBLINUX / 2D MCU / GPU info) DM ioctls absent on 4.x/EMUI 5.10 kernels.
+      bool opt=r==-EINVAL&&(cmd==0xc0205107u||cmd==0xc0045108u||cmd==0x40045109u||cmd==0xc080510au);
+      if((opt||__atomic_load_n(&na,__ATOMIC_RELAXED)<32||(err&&__atomic_load_n(&ne,__ATOMIC_RELAXED)<40))&&dev_hvgr(x[0])){
+        bool log=__atomic_fetch_add(&na,1,__ATOMIC_RELAXED)<32||(err&&__atomic_fetch_add(&ne,1,__ATOMIC_RELAXED)<40);
+        if(opt){
+          if(x[2]){ if(cmd==0xc0205107u)*(u32*)(x[2]+24)=0; else if(cmd==0xc0045108u)*(u32*)x[2]=0; else if(cmd==0xc080510au)memset((void*)x[2],0,128); }
+          if(log)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d (emu 0)\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r);
+          return 0; }
+        if(log)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r); } }
     return (r==-25||r==-13)&&dev_yes(x[0])?0:r; }
   case 27:{ P(1); return sc(27,x[0],(u64)p1.p,x[2]); }
   case 33:{ P(1); i64 r=sc(33,x[0],(u64)p1.p,x[2],x[3]); const u64 k=(x[2]>>12)&15; if((r!=-13&&r!=-1)||(k!=1&&k!=12))return r; i64 f=sc(N_openat,x[0],(u64)p1.p,0301|02000000,0600); if(f>=0)sc(N_close,f); return f<0?f:0; }

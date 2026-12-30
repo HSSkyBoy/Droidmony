@@ -47,3 +47,17 @@ struct Buffers {
 };
 EXPORT Buffers*CreateDisplayBufferVdi(){ return new Buffers; }
 EXPORT void DestroyDisplayBufferVdi(Buffers*b){ delete b; }
+// Stock Kirin vendor libgralloc_priv.z.so (DT_NEEDED by native Maleoon libhvgr_*.so)
+// imports private gralloc::GrallocAttrBufferMgr symbols from libdisplay_buffer_vdi_impl.z.so.
+// Export safe stubs so libgralloc_priv.z.so relocates cleanly against Droidmony's BufferVdi.
+namespace gralloc {
+struct PrivHandle;
+struct __attribute__((visibility("default"))) GrallocAttrBufferMgr {
+  static GrallocAttrBufferMgr& GetInstance();
+  static int32_t AllocAttrBuffer(PrivHandle&);
+  static int32_t FreeAttrBuffer(PrivHandle&);
+};
+GrallocAttrBufferMgr& GrallocAttrBufferMgr::GetInstance(){ static GrallocAttrBufferMgr m; return m; }
+int32_t GrallocAttrBufferMgr::AllocAttrBuffer(PrivHandle&){ return FAIL; }
+int32_t GrallocAttrBufferMgr::FreeAttrBuffer(PrivHandle&){ return OK; }
+}
