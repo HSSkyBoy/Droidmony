@@ -54,6 +54,12 @@ object WifiScan {
         return "02:6d:73:${byteHex(b3)}:${byteHex(b4)}:${byteHex(b5)}"
     }
 
+    /** True for synthetic or placeholder MACs that must not be passed as a target BSSID lock when connecting. */
+    fun isSyntheticBssid(bssid: String): Boolean {
+        val norm = bssid.trim().lowercase()
+        return norm == "02:00:00:00:00:00" || norm.startsWith("02:6d:73:")
+    }
+
     fun inferStd(freq: Int): Int = when {
         freq >= 5945 -> 6
         freq >= 5000 -> 5
@@ -124,7 +130,8 @@ object WifiScan {
 
     fun parseCmdScanResults(output: String): List<Ap> {
         val out = ArrayList<Ap>()
-        val headRegex = Regex("""^([0-9a-fA-F*:]{17})\s+(\d+)\s+(-?\d+)\s+(\S+)\s+(.*)$""")
+        // Android 12+ / MIMO drivers append per-chain antenna RSSI directly to the RSSI column (e.g. "-87(0:-92/1:-89)").
+        val headRegex = Regex("""^([0-9a-fA-F*:]{17})\s+(\d+)\s+(-?\d+)\S*\s+(\S+)\s+(.*)$""")
         for (raw in output.lineSequence()) {
             val line = raw.trimEnd('\r').trim()
             if (line.isEmpty() || line.startsWith("BSSID")) continue
@@ -159,10 +166,22 @@ object WifiScan {
         return out
     }
 
+    private fun parseWifiStandard(raw: String?): Int? {
+        val v = raw?.trim()?.lowercase() ?: return null
+        return when {
+            v == "11be" || v == "wifi 7" -> 8
+            v == "11ax" || v == "wifi 6" -> 6
+            v == "11ac" -> 5
+            v == "11n" -> 4
+            v == "legacy" || v == "11a" || v == "11b" || v == "11g" -> 1
+            else -> v.toIntOrNull()?.takeIf { it in 1..8 }
+        }
+    }
+
     /** Parses `cmd wifi status` output into /dev/msh/wifi key=value lines, or "" if disconnected. */
     fun parseCmdStatus(output: String): String {
-        if (output.isEmpty() || "Wifi is not connected" in output || "Wifi is disabled" in output) return ""
-        val ssidMatch = Regex("""Wifi is connected to "([^"]+)"""").find(output)
+        if (output.isEmpty() || "Wifi is disabled" in output) return ""
+        val ssidMatch = Regex("""Wifi is connected to\s+"([^"]+)"""").find(output)
             ?: Regex("""\bSSID:\s*"([^"]+)"""").find(output)
             ?: return ""
         val ssid = cleanSsid(ssidMatch.groupValues[1])
@@ -174,7 +193,8 @@ object WifiScan {
         val freq = Regex("""\bFrequency:\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 5180
         val speed = Regex("""\bLink speed:\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: 100
         val sec = Regex("""\b(?:Current security type|Security type):\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull() ?: 2
-        val std = Regex("""\bWi-Fi standard:\s*(\d+)""").find(output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: inferStd(freq)
+        val stdToken = Regex("""\bWi-Fi standard:\s*([^\s,]+)""").find(output)?.groupValues?.get(1)
+        val std = parseWifiStandard(stdToken) ?: inferStd(freq)
         return "ssid=$ssid\nbssid=$bssid\nrssi=$rssi\nfreq=$freq\nspeed=$speed\nsecurity=$sec\nstandard=$std\n"
     }
 }

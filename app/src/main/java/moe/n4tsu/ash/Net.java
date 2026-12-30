@@ -10,7 +10,7 @@ class Net {
   BroadcastReceiver scanReceiver;
   volatile boolean closed;
   LinkProperties lp; NetworkCapabilities nc; volatile NetworkCapabilities wifiNc;
-  String wifi = ""; final boolean pc; volatile droidmony.Settings conf;
+  String wifi = null; final boolean pc; volatile droidmony.Settings conf;
   volatile String justLostSsid = ""; volatile long justLostAt;
   volatile CountDownLatch activeScan;
   final ExecutorService scanBg = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "msh-wifi-scan-bg"); t.setDaemon(true); return t; });
@@ -26,13 +26,26 @@ class Net {
     try { cm.registerNetworkCallback(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiCb); } catch (Exception e) { android.util.Log.w("msh", "wifi callback", e); wifiCb = null; }
     scanReceiver = new BroadcastReceiver() {
       @Override public void onReceive(Context ctx, Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        if (WifiManager.WIFI_STATE_CHANGED_ACTION.equals(action)) {
+          int state = intent.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN);
+          if (state == WifiManager.WIFI_STATE_ENABLED) {
+            lastScanRefreshAt = 0L;
+            refreshScanCacheAsync();
+          } else if (state == WifiManager.WIFI_STATE_DISABLED) {
+            hasScanData = false;
+            write(out, "wifi_scan", "");
+          }
+          return;
+        }
         CountDownLatch l = activeScan;
         if (l != null) l.countDown();
-        refreshScanCacheAsync();
+        else refreshScanCacheAsync();
       }
     };
     try {
       IntentFilter f = new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
+      f.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
       if (android.os.Build.VERSION.SDK_INT >= 33) c.registerReceiver(scanReceiver, f, Context.RECEIVER_EXPORTED);
       else c.registerReceiver(scanReceiver, f);
     } catch (Exception e) { android.util.Log.w("msh", "scan receiver", e); scanReceiver = null; }
@@ -71,7 +84,7 @@ class Net {
   synchronized void save() { ip = gw = dns = null; prefix = 24; try { if (lp != null) { for (LinkAddress a : lp.getLinkAddresses()) if (a.getAddress() instanceof Inet4Address && ip == null) { ip = a.getAddress(); prefix = a.getPrefixLength(); } for (RouteInfo r : lp.getRoutes()) if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address && !r.getGateway().isAnyLocalAddress()) gw = r.getGateway(); for (InetAddress d : lp.getDnsServers()) if (d instanceof Inet4Address && dns == null) dns = d; }
       // a mobile network without IPv4, or without a gateway: HarmonyOS only needs something to show, the data takes Android's way
       if (ip == null) ip = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 0, 2}); if (gw == null) gw = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 0, 1}); if (dns == null) dns = InetAddress.getByAddress(new byte[]{8, 8, 8, 8}); } catch (UnknownHostException e) { return; }
-    radio(); String t = num(ip) + " " + prefix + " " + num(gw) + " " + num(dns) + " " + (nc == null && wifiNc == null ? 0 : droidmony.Link.INSTANCE.mode(conf, !wifi.isEmpty() ? 2 : !pc && nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 3 : 1 /* the PC version has no place for a card: mobile data is a cable there */)) + "\n"; if (!t.equals(last)) { last = t; write(run, "net", t); write(out, "net", t); } }
+    radio(); String t = num(ip) + " " + prefix + " " + num(gw) + " " + num(dns) + " " + (nc == null && wifiNc == null ? 0 : droidmony.Link.INSTANCE.mode(conf, wifi != null && !wifi.isEmpty() ? 2 : !pc && nc != null && nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 3 : 1 /* the PC version has no place for a card: mobile data is a cable there */)) + "\n"; if (!t.equals(last)) { last = t; write(run, "net", t); write(out, "net", t); } }
   String last = "", ssid = "", bssid = ""; int lock;
   final long[][] sum = new long[3][4]; long[] was;
   /** What this app, so all of HarmonyOS, has sent and received, on the interface HarmonyOS sees (2 cable, 3 Wi-Fi, 4 mobile: Main.cable): for runtime/net.cc and /sys. */
@@ -84,16 +97,18 @@ class Net {
   }
 
   private boolean isHostWifiEnabled() {
+    try { if (wm != null) return wm.isWifiEnabled(); } catch (Throwable t) { }
     if (ShizukuBridge.isReady()) {
       Boolean on = ShizukuBridge.INSTANCE.withService(svc -> {
         try { return svc.isWifiEnabled(); } catch (Throwable t) { return null; }
       });
       if (on != null) return on;
     }
-    try { return wm != null && wm.isWifiEnabled(); } catch (Throwable t) { return false; }
+    return false;
   }
 
   volatile long lastScanRefreshAt;
+  volatile long lastBgScanStartAt;
   volatile boolean hasScanData;
 
   /** Called now and then: strength changes without a call. */
@@ -103,8 +118,9 @@ class Net {
     WifiInfo i = wnc != null && wnc.getTransportInfo() instanceof WifiInfo x ? x : null;
     if (i != null) {
       String s = i.getSSID();
-      boolean known = s != null && s.startsWith("\"") && s.length() > 2;
-      ssid = known ? s.substring(1, s.length() - 1).replace('\n', ' ') : UNKNOWN;
+      String unquoted = s != null && s.startsWith("\"") && s.endsWith("\"") && s.length() > 2 ? s.substring(1, s.length() - 1).replace('\n', ' ') : "";
+      boolean known = !unquoted.isEmpty() && !"<unknown ssid>".equalsIgnoreCase(unquoted);
+      ssid = known ? unquoted : UNKNOWN;
       bssid = i.getBSSID() == null ? "02:00:00:00:00:00" : i.getBSSID();
       lock = i.getCurrentSecurityType();
       int l = wnc.getSignalStrength();
@@ -198,7 +214,8 @@ class Net {
     if (closed) return;
     if (!isHostWifiEnabled()) { hasScanData = false; write(out, "wifi_scan", ""); return; }
     List<WifiScan.Ap> aps = collectScanAps();
-    if (aps.isEmpty() && ShizukuBridge.isReady()) {
+    if (aps.isEmpty() && ShizukuBridge.isReady() && SystemClock.elapsedRealtime() - lastBgScanStartAt > 5_000L) {
+      lastBgScanStartAt = SystemClock.elapsedRealtime();
       Boolean started = ShizukuBridge.INSTANCE.withService(svc -> {
         try { return svc.startWifiScan(); } catch (Throwable t) { return false; }
       });
@@ -308,6 +325,6 @@ class Net {
   String key() { return switch (lock) { case 0 -> "NONE"; case 2 -> "WPA-PSK"; case 4 -> "SAE"; case 6 -> "OWE"; default -> null; }; }
   static String hex(String s) { StringBuilder h = new StringBuilder(); for (byte b : s.getBytes(java.nio.charset.StandardCharsets.UTF_8)) h.append(String.format("%02x", b)); return h.toString(); }
   /** Makes HarmonyOS know the network Android is on, as if someone had typed its password there, so that it joins by itself. The password written here is a made-up one: Android does not tell the real one, and drivers/wifi needs none. */
-  synchronized void known(File f) throws IOException { if (wifi.isEmpty()) return; f.getParentFile().mkdirs(); /* new data: init finds the folder there */ String h = hex(ssid); String old = f.exists() ? new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8) : ""; if (old.toLowerCase().contains("hexssid=" + h + "\n")) return; if (!ssid.equals(UNKNOWN)) old = old.replaceAll("(?s)\\[WifiDeviceConfig_\\d+\\] \\{(?:(?!\\n\\}).)*?HexSsid=" + hex(UNKNOWN) + "\\n.*?\\n\\}\\n", ""); int n = old.split("\\[WifiDeviceConfig_", -1).length;
+  synchronized void known(File f) throws IOException { if (wifi == null || wifi.isEmpty()) return; f.getParentFile().mkdirs(); /* new data: init finds the folder there */ String h = hex(ssid); String old = f.exists() ? new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8) : ""; if (old.toLowerCase().contains("hexssid=" + h + "\n")) return; if (!ssid.equals(UNKNOWN)) old = old.replaceAll("(?s)\\[WifiDeviceConfig_\\d+\\] \\{(?:(?!\\n\\}).)*?HexSsid=" + hex(UNKNOWN) + "\\n.*?\\n\\}\\n", ""); int n = old.split("\\[WifiDeviceConfig_", -1).length;
     String k = key(), e = "    "; boolean open = k.equals("NONE") || k.equals("OWE"); Main.put(f, old + "[WifiDeviceConfig_" + n + "] {\n" + e + "<WifiDeviceConfig>\n" + e + "version=-1\n" + e + "instanceId=0\n" + e + "uid=1000\n" + e + "bssid=" + bssid + "\n" + e + "userSelectBssid=\n" + e + "ssid=" + ssid.replaceAll("[;#]", "_") + "\n" + e + "HexSsid=" + h + "\n" + e + "hiddenSSID=0\n" + e + "keyMgmt=" + k + "\n" + e + "isAllowAutoConnect=1\n" + e + "preSharedKey=" + (open ? "" : "msh-no-password") + "\n" + e + "wepTxKeyIndex=0\n" + e + "</WifiDeviceConfig>\n\n}\n"); }
 }

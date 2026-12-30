@@ -100,15 +100,24 @@ public class PrivilegedService extends IPrivilegedService.Stub {
       ProcessBuilder pb = new ProcessBuilder(args);
       pb.redirectErrorStream(true);
       p = pb.start();
+      ByteArrayOutputStream out = new ByteArrayOutputStream();
       try (InputStream in = p.getInputStream()) {
         byte[] buf = new byte[1024];
-        while (in.read(buf) >= 0) { }
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+          if (out.size() < 2048) out.write(buf, 0, Math.min(n, 2048 - out.size()));
+        }
       }
-      if (!p.waitFor(6, TimeUnit.SECONDS)) {
+      if (!p.waitFor(10, TimeUnit.SECONDS)) {
         p.destroyForcibly();
+        Log.w(TAG, "runCmdExit timeout: " + (args.length > 2 ? args[2] : ""));
         return -1;
       }
-      return p.exitValue();
+      int code = p.exitValue();
+      if (code != 0) {
+        Log.w(TAG, "runCmdExit(" + code + "): " + out.toString(StandardCharsets.UTF_8.name()).trim());
+      }
+      return code;
     } catch (Throwable t) {
       Log.w(TAG, "runCmdExit: " + t);
       return -1;
@@ -350,7 +359,7 @@ public class PrivilegedService extends IPrivilegedService.Stub {
     cmd.add(ssid);
     cmd.add(kind);
     if (sec != 0 && sec != 6) cmd.add(pass);
-    if (bssid != null && WifiScan.INSTANCE.validBssid(bssid)) {
+    if (bssid != null && WifiScan.INSTANCE.validBssid(bssid) && !WifiScan.INSTANCE.isSyntheticBssid(bssid)) {
       cmd.add("-b");
       cmd.add(bssid.toLowerCase(Locale.ROOT));
     }
@@ -368,7 +377,9 @@ public class PrivilegedService extends IPrivilegedService.Stub {
         if (wm != null) {
           WifiConfiguration cfg = new WifiConfiguration();
           cfg.SSID = quote(ssid);
-          if (bssid != null && WifiScan.INSTANCE.validBssid(bssid)) cfg.BSSID = bssid.toLowerCase(Locale.ROOT);
+          if (bssid != null && WifiScan.INSTANCE.validBssid(bssid) && !WifiScan.INSTANCE.isSyntheticBssid(bssid)) {
+            cfg.BSSID = bssid.toLowerCase(Locale.ROOT);
+          }
           int secType = switch (sec) {
             case 0 -> 0; // SECURITY_TYPE_OPEN
             case 1 -> 1; // SECURITY_TYPE_WEP

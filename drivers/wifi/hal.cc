@@ -23,7 +23,8 @@ static uint32_t caps(const char*){ return 0x3; }
 static int country(void*,const char*){ return OK; }
 static int coex(bool&b){ b=false; return OK; }
 static void*heard(void*kind){ int k=(int)(long)kind; if(k==34){ if(wifi_cmd(WIFI_OP_SCAN,0,"","","",7000)<0)usleep(120000); } else usleep(120000); pthread_mutex_lock(&mu); auto f=hear.scan; pthread_mutex_unlock(&mu); if(f)f(k); return 0; }
-static int look(long kind){ pthread_t t; if(pthread_create(&t,0,heard,(void*)kind))return -1; pthread_detach(t); return OK; } static int scan(void*,const void*){ return look(34); } static int watch(void*,const void*){ return air().on?look(77):OK; } // nl80211's numbers: new results of a scan, of the scan that goes on by itself while the screen is off
+static bool has_air(){ Air a[1]; return air_scan(a,1)>0; }
+static int look(long kind){ pthread_t t; if(pthread_create(&t,0,heard,(void*)kind))return -1; pthread_detach(t); return OK; } static int scan(void*,const void*){ return look(34); } static int watch(void*,const void*){ return has_air()?look(77):OK; } // nl80211's numbers: new results of a scan, of the scan that goes on by itself while the screen is off
 static int fine(void*){ return OK; }
 /// A network's beacon: its name, its kind of lock and which Wi-Fi generation it speaks, in the form of the 802.11 standard.
 static size_t beacon(const Air&a,uint8_t*o){ uint8_t*w=o; auto el=[&](uint8_t id,const uint8_t*p,size_t n){ *w++=id; *w++=(uint8_t)n; memcpy(w,p,n); w+=n; }; auto zero=[&](uint8_t id,size_t n,int ext=-1){ uint8_t z[64]={}; if(ext>=0)z[0]=(uint8_t)ext; el(id,z,n); };
