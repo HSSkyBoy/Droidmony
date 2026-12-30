@@ -13,13 +13,14 @@ import java.util.zip.Inflater
 class Offer(val id: String, val name: String, val version: String, val kind: String, val model: String, val url: String, val size: Long)
 
 /** Where a package comes from: a file, or a server. Both can be read from any place. */
-interface Source { val size: Long; fun open(at: Long): InputStream }
+interface Source : Closeable { val size: Long; fun open(at: Long): InputStream; override fun close() {} }
 
-class FileSource(private val channel: FileChannel) : Source {
+class FileSource(private val channel: FileChannel, private val closer: Closeable? = null) : Source {
     override val size = channel.size()
     override fun open(at: Long) = object : InputStream() { var p = at
         override fun read(): Int { val b = ByteArray(1); return if (read(b, 0, 1) < 0) -1 else b[0].toInt() and 255 }
         override fun read(b: ByteArray, o: Int, n: Int): Int { if (n == 0) return 0; val k = channel.read(ByteBuffer.wrap(b, o, n), p); if (k > 0) p += k; return k } }
+    override fun close() { try { channel.close() } finally { closer?.close() } }
 }
 
 /**
