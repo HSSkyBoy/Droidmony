@@ -35,7 +35,7 @@ Droidmony starts HUAWEI's own HarmonyOS 7 on your Android phone. Its programs ru
 These are the next things to work on, in no fixed order. Help is welcome.
 
 - **GPUs other than Adreno and Mali.** Phones with Xclipse or PowerVR cannot run HarmonyOS yet, nor can older Mali GPUs such as G57, G68, G77 and G78 ([the list](docs/mali.md)).
-- **Downloads from AppGallery.** It asks for a certificate that only HUAWEI's own devices carry. Signing in with a HUAWEI ID works, and `.hap` files can be installed from Droidmony.
+- **Downloads from AppGallery.** It asks for a certificate that only HUAWEI's own devices carry ([why](docs/appgallery.md)). Signing in with a HUAWEI ID works, and `.hap` files can be installed from Droidmony.
 - **Calls and SMS.** The SIM's status is shown, but HarmonyOS cannot use it to call or text.
 - **Bluetooth, NFC and location.**
 - **Fingerprint.**
