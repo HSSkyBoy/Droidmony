@@ -51,6 +51,7 @@ static bool mixer_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){ if(((cmd>>8)&255)!=0x55||
     case 0xc1105511:{ u32 k=which(); if(k>=GAINS){ r=-ENOENT; return true; } memset(w,0,272); name(w,k); w[16]=2; w[17]=3; w[18]=1; w[19]=~0u; ((i64*)w)[11]=255; ((i64*)w)[12]=1; return true; } // a number that can be read and written, 0 to 255
     case 0xc4c85512: case 0xc4c85513:{ u32 k=which(); if(k>=GAINS){ r=-ENOENT; return true; } name(w,k); r=sc(cmd&1?68:N_pread,fd,arg+72,8,k*8); r=r==8?cmd&1:-EINVAL; return true; } } r=-ENOTTY; return true; }
 bool dev_yes(u64 fd){ return is_memfd_named(fd,"/memfd:code_sign"); }
+bool dev_hvgr(u64 fd){ return is_memfd_named(fd,"/dev/hvgr"); }
 bool skip_dma_buf_names;
 bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r){
   // Some 4.19 backports (OnePlus 6, 2f73795de38e) take name_lock twice in

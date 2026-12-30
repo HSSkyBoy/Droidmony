@@ -1,7 +1,7 @@
 // The system calls that must not reach Android's kernel as they are: paths, identity, mounts, programs, signals.
 #include "arena.h"
 // ---- paths ---- HarmonyOS' "/" is the folder ROOT. Its own absolute links were made relative when it was unpacked, so the kernel follows them.
-static const char*const realdev[]={"null","zero","full","random","urandom","tty","ptmx","fd","stdin","stdout","stderr","kgsl-3d0","ion","mali0","dma_heap","dma_heap/system","dma_heap/system-uncached",0};
+static const char*const realdev[]={"null","zero","full","random","urandom","tty","ptmx","fd","stdin","stdout","stderr","kgsl-3d0","hvgr0","ion","mali0","dma_heap","dma_heap/system","dma_heap/system-uncached",0};
 // the kernel may know ROOT by another name (an app's /data/user/0/X is /data/data/X): its answers have that one
 static char kroot[256]; static int kl;
 // A device can use the system files of another one: its root then has links to folders there, and root/../base is a link to that other root. The kernel follows the links by itself;
@@ -35,7 +35,7 @@ static bool have_gm(){ return arena_have()&&A->gm.n; }
 static int tr(const char*g,Path&o,bool wr=false){ o.p=g; if(!g||g[0]!='/')return 0; char n[520]; if(dotdot(g)){ int k=0; const char*s=g; while(*s){ while(*s=='/')s++; const char*e=s; while(*e&&*e!='/')e++; int l=e-s; if(l==2&&s[0]=='.'&&s[1]=='.'){ while(k&&n[--k]!='/'); } else if(l&&!(l==1&&*s=='.')){ if(k+l+2>=520)return -ENAMETOOLONG; n[k++]='/'; memcpy(n+k,s,l); k+=l; } s=e; } if(!k)n[k++]='/'; n[k]=0; g=n; }
   while(g[0]=='/'&&g[1]=='/')g++; char nb[560]; if(ns&&!((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))){ if(int e=ns_path(g,nb,560))return e; g=nb; }
   char gb[560]; if(have_gm()&&g_map(&A->gm,g,gb,560))g=gb;
-  bool real=false; if(pre(g,"/proc")&&(!g[5]||g[5]=='/'))real=true; else if(pre(g,"/dev/")){ for(int i=0;realdev[i];i++)if(eq(g+5,realdev[i]))real=true; if(pre(g+5,"pts")&&(!g[8]||g[8]=='/'))real=true; } else if(pre(g,"/sys/devices/system/cpu"))real=true; else if((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))real=true; // an answer of the kernel given back to it
+  bool real=false; if(pre(g,"/proc")&&(!g[5]||g[5]=='/'))real=true; else if(pre(g,"/dev/")){ for(int i=0;realdev[i];i++)if(eq(g+5,realdev[i]))real=true; if(pre(g+5,"hvgr")||pre(g+5,"dma_heap/")||(pre(g+5,"pts")&&(!g[8]||g[8]=='/')))real=true; } else if(pre(g,"/sys/devices/system/cpu"))real=true; else if((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))real=true; // an answer of the kernel given back to it
   if(real&&g[1]=='p'&&g[5]=='/'){ if(g[6]=='1'&&(g[7]=='/'||!g[7])&&arena_have()&&A->init_pid){ memcpy(o.b,"/proc/",6); char*w=num(o.b+6,A->init_pid); if(strlen(g)>400)return -ENAMETOOLONG; memcpy(w,g+7,strlen(g+7)+1); o.p=o.b; return 0; }
     if(g[6]&&!digit(g[6])&&!pre(g+6,"self")&&!pre(g+6,"thread-self")){ if(strlen(g)+rootlen+8>560)return -ENAMETOOLONG; memcpy(o.b,root,rootlen); memcpy(o.b+rootlen,"/.fake",6); memcpy(o.b+rootlen+6,g,strlen(g)+1); if(wr||!sc(N_faccessat,-100,(u64)o.b,0)){ o.p=o.b; return 0; } } }   // our own version of a file of /proc, if there is one; nothing is ever written to the real ones. "/proc/" itself is the real folder: Chromium looks for self/task in it
   int l=strlen(g),r=real?0:rootlen; if(l+r+1>560)return -ENAMETOOLONG; memcpy(o.b,root,r); memcpy(o.b+r,g,l+1); o.p=o.b; return 0; }
@@ -75,7 +75,13 @@ static i64 sun(u64 ad,u64&len,Sun&o,char*path){ path[0]=0; const Sun*s=(const Su
 static i64 with_sun(long nr,u64*x,int ai,int li){ Sun o; char g[110]; u64 len=x[li]; i64 a=sun(x[ai],len,o,g); u64 y[6]; for(int i=0;i<6;i++)y[i]=x[i]; y[ai]=a; y[li]=len; if(nr==200&&g[0]){ Path p; if(int e=tr(g,p))return e; i64 f=sc(N_openat,-100,(u64)p.p,0101|0200|02000000,0666); if(f==-EEXIST)return -98; if(f<0)return f; sc(N_close,f); } i64 r=sc(nr,y[0],y[1],y[2],y[3],y[4],y[5]); return r; }
 static void unsun(u64 ad,u32*l){ Sun*s=(Sun*)ad; if(!ad||*l<11||s->fam!=1||s->p[0]||s->p[1]!='m'||s->p[10]!='/')return; int n=(int)*l-12; for(int i=0;i<n;i++){ s->p[i]=s->p[i+10]; asm volatile(""); } s->p[n]=0; *l=n+3; }
 bool net_socket(u64*x,i64&r),net_send(u64*x,i64&r),net_sendmsg(u64*x,i64&r),net_bind(u64*x,bool conn,i64&r),net_opt(u64*x,i64&r),net_ioctl(u32 cmd,u64 arg,i64&r); i64 net_bpf(int cmd,u32*a,u64 size); void net_name(u64 a,u32*l,bool self);
-void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); bool dev_yes(u64 fd);
+void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); bool dev_yes(u64 fd); bool dev_hvgr(u64 fd);
+static bool hvgr_seen;
+static bool has(const char*s,const char*k){ for(;*s;s++){ const char*a=s,*b=k; while(*b&&*a==*b)a++,b++; if(!*b)return true; } return false; }
+static bool rs_trace(const char*g){ static int is_rs; if(!is_rs)is_rs=(prog&&eq(prog,"/system/bin/render_service"))?1:-1; if(is_rs<0||!g)return false;
+  if(pre(g,"/dev/"))return !pre(g,"/dev/binder")&&!pre(g,"/dev/hwbinder")&&!pre(g,"/dev/vndbinder")&&!eq(g,"/dev/null")&&!eq(g,"/dev/urandom")&&!eq(g,"/dev/random")&&!eq(g,"/dev/ashmem")&&!eq(g,"/dev/kmsg")&&!pre(g,"/dev/unix/")&&!pre(g,"/dev/memcg");
+  if(pre(g,"/sys/"))return !pre(g,"/sys/devices/system/cpu")&&!pre(g,"/sys/fs/selinux");
+  return has(g,"vulkan")||has(g,"icd")||has(g,"hvgr")||has(g,"maleoon")||has(g,"gralloc")||has(g,"libEGL")||has(g,"libGLES")||has(g,"display_buffer")||has(g,"bisheng"); }
 // ---- programs ---- a new program is this runtime again, with the HarmonyOS program as its argument
 static i64 do_exec(const char*g,char**av,char**ev){ Path p; int e=tr(g,p); if(e)return e; if(eq(g,"/proc/self/exe"))return -ENOENT; i64 fd=sc(N_openat,-100,(u64)p.p,02000000); if(fd<0)return fd; char h[128]; i64 n=sc(N_pread,fd,(u64)h,127,0); u32 st[32]; i64 q=sc(N_fstat,fd,(u64)st); sc(N_close,fd); if(q<0||!(st[4]&0111))return -13; if(n<4)return -8; h[n]=0;
   static char exe[256]; if(!exe[0]){ i64 k=sc(N_readlinkat,-100,(u64)"/proc/self/exe",(u64)exe,255); if(k<=0)return -ENOENT; }
@@ -130,7 +136,12 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 5: case 6: case 8: case 9: case 11: case 12: case 14: case 15:{ P(0); if(pre((const char*)x[1],"security."))return label(nr,(u64)p0.p,x);  return sc(nr,(u64)p0.p,x[1],x[2],x[3],x[4]); }
   case 7: case 10: return x[1]&&pre((const char*)x[1],"security.")?label(nr,x[0],x):sc(nr,x[0],x[1],x[2],x[3],x[4]);
   case 17:{ i64 r=sc(17,x[0],x[1]); if(r<=0)return r; r=back((char*)x[0],r-1); ((char*)x[0])[r]=0; return r+1; }
-  case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; r=sc(29,x[0],x[1],x[2]); return (r==-25||r==-13)&&dev_yes(x[0])?0:r; }
+  case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r; r=sc(29,x[0],x[1],x[2]);
+    if(__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)){ static u32 na,ne; bool err=r<0&&r!=-EAGAIN&&r!=-EINTR;
+      if((__atomic_load_n(&na,__ATOMIC_RELAXED)<20||(err&&__atomic_load_n(&ne,__ATOMIC_RELAXED)<40))&&dev_hvgr(x[0])){
+        bool log=__atomic_fetch_add(&na,1,__ATOMIC_RELAXED)<20||(err&&__atomic_fetch_add(&ne,1,__ATOMIC_RELAXED)<40);
+        if(log)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)(u32)x[1],r); } }
+    return (r==-25||r==-13)&&dev_yes(x[0])?0:r; }
   case 27:{ P(1); return sc(27,x[0],(u64)p1.p,x[2]); }
   case 33:{ P(1); i64 r=sc(33,x[0],(u64)p1.p,x[2],x[3]); const u64 k=(x[2]>>12)&15; if((r!=-13&&r!=-1)||(k!=1&&k!=12))return r; i64 f=sc(N_openat,x[0],(u64)p1.p,0301|02000000,0600); if(f>=0)sc(N_close,f); return f<0?f:0; }
   case 53:{ Path p1; if(int e=tr((const char*)x[1],p1,true))return e; u64 m=profile_mode((i64)x[0],p1.p,(const char*)x[1],x[2],true); return sc(53,x[0],(u64)p1.p,m); } case 34: case 35:{ P(1); u64 m=nr==34?profile_mode((i64)x[0],p1.p,(const char*)x[1],x[2],false):x[2]; i64 r=sc(nr,x[0],(u64)p1.p,m); return pre(p1.p,root)&&pre(p1.p+rootlen,"/dev/")?group(nr,p1.p,m,r):r; } case 48:{ P(1); return sc(48,x[0],(u64)p1.p,x[2]); }
@@ -164,7 +175,11 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
     struct Quota{ u64 limits_and_usage[8]; u32 valid,pad; };
     memset((void*)x[3],0,sizeof(Quota)); return 0; }
   case 56:{ const char*g=(const char*)x[1]; if(ns&&ns->rl&&ids.e>=10000&&g&&g[0]=='/'&&!g[1]&&!(x[2]&010000000))return -13; /* an app may pass through its root directory but not list it; the UI framework tells by this whether its files are unpacked */
-    if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; return sc(56,x[0],(u64)p1.p,x[2],x[3]); }
+    if(g&&(pre(g,"/dev/")||pre(g,"/sys/fs/selinux/")||pre(g,"/proc/"))){ i64 r=dev_open(g,(int)x[2]); if(r!=-ENOENT)return r; } Path p1; if(int e=tr(g,p1,(x[2]&3)!=0))return e; i64 r=sc(56,x[0],(u64)p1.p,x[2],x[3]);
+    if(r==-13&&(x[2]&3)&&g&&eq(g,"/dev/ion")){ r=sc(56,x[0],(u64)p1.p,x[2]&~3ul,x[3]); static u32 ni; if(__atomic_fetch_add(&ni,1,__ATOMIC_RELAXED)<10)say("msh: open /dev/ion (ro) prog=%s pid=%d = %d\n",prog?prog:"?",(u64)sc(N_getpid),r); }
+    else if(g&&(pre(g,"/dev/hvgr")||pre(g,"/dev/dma_heap/"))){ if(r>=0&&pre(g,"/dev/hvgr"))__atomic_store_n(&hvgr_seen,true,__ATOMIC_RELEASE); static u32 nh; if(__atomic_fetch_add(&nh,1,__ATOMIC_RELAXED)<20)say("msh: open %s prog=%s pid=%d fl=%x = %d\n",g,prog?prog:"?",(u64)sc(N_getpid),x[2],r); }
+    else if(g&&rs_trace(g)){ static u32 nr; if(__atomic_fetch_add(&nr,1,__ATOMIC_RELAXED)<80)say("msh: rs open %s = %d\n",g,r); }
+    return r; }
   case 437:{ P(1); return sc(437,x[0],(u64)p1.p,x[2],x[3]); }
   case 78:{ const char*g=(const char*)x[1]; if(eq(g,"/proc/self/exe")){ extern const char*prog; u64 l=strlen(prog); if(l>x[3])l=x[3]; memcpy((void*)x[2],prog,l); return l; } P(1); if(lent(x[0],p1.p))return -EINVAL; i64 r=sc(78,x[0],(u64)p1.p,x[2],x[3]); return r>0?back((char*)x[2],r):r; }
   case 79:{ P(1); i64 r=sc(79,x[0],(u64)p1.p,x[2],x[3]); if(!r&&x[3]&0x100&&(((St*)x[2])->mode&0170000)==0120000&&lent(x[0],p1.p))r=sc(79,x[0],(u64)p1.p,x[2],x[3]&~0x100ul); return own(r,x[2],Of(x[0],p1.p)); } case 80:{ i64 r=own(sc(80,x[0],x[1]),x[1],Of(x[0],0)); St*s=(St*)x[1]; if(!r&&s&&((!s->nlink&&(s->mode&0170000)==0100000)||!(s->mode&0170000))){ char l[48]="/proc/self/fd/",t[24]; char*w=l+14; int k=0; u64 v=x[0]; do t[k++]='0'+v%10; while(v/=10); while(k)*w++=t[--k]; *w=0; char g[32]; i64 n=sc(78,-100,(u64)l,(u64)g,31); g[n>0?n:0]=0; if((s->mode&0170000)==0100000&&pre(g,"/memfd:ashmem")){ s->mode=020666; s->rdev=10<<8|58; } else if(!(s->mode&0170000)&&eq(g,"anon_inode:sync_file")){ s->mode|=0020000; } } return r; } // libutils wants /dev/ashmem as a device; Flutter OHOS checks S_ISCHR on anon_inode:sync_file

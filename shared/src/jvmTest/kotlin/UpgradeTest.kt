@@ -185,6 +185,17 @@ class UpgradeTest {
         for ((n, x) in listOf("vk2" to b, "vk1" to a)) { assertTrue(Upgrade.run(box, null, "1.1", n, 1, mine = x)); assertEquals(listOf("v200.json"), names()); assertEquals("theirs 350", c.text("original/$icd/v350.json")) }
         assertTrue(Upgrade.run(box, null, "1.2", "old", 2, mine = old)); assertEquals(listOf("v200.json", "v350.json"), names()); assertEquals("theirs 200", c.text("root/$icd/v200.json")); assertEquals("theirs 350", c.text("root/$icd/v350.json")) }
 
+    /** On native HVGR hosts, the firmware's own Maleoon Vulkan ICD and GLES libraries stay untouched (and come back on upgrade). */
+    @Test fun nativeHvgr() { val icd = "vendor/etc/vulkan/icd.d/v200.json"; val egl = "vendor/lib64/passthrough/libEGL_impl.so"; val comp = "vendor/lib64/libdisplay_composer_vdi_impl.z.so"
+        val a = archive("hv1", files = arrayOf("root/$icd" to "ours icd", "root/$egl" to "ours egl", "root/$comp" to "ours comp"))
+        val fresh = firmware("hv-fresh"); fresh.put("root/$icd", "huawei icd"); fresh.put("root/$egl", "huawei egl"); fresh.put("root/$comp", "huawei comp")
+        Firmware.adjust(fresh, "phone", true, a)
+        assertEquals("huawei icd", fresh.text("root/$icd")); assertEquals("huawei egl", fresh.text("root/$egl")); assertEquals("ours comp", fresh.text("root/$comp"))
+        val up = firmware("hv-up"); up.put("root/$icd", "huawei icd"); up.put("root/$egl", "huawei egl"); up.put("root/$comp", "huawei comp")
+        Firmware.adjust(up, "phone", false, a); born(up, "hv1"); assertEquals("ours icd", up.text("root/$icd")); assertEquals("ours egl", up.text("root/$egl"))
+        assertTrue(Upgrade.run(Upgrade.Box(up, "phone", conf("hv")), null, "1.1", "hv1-hvgr", 1, nativeHvgr = true, mine = a))
+        assertEquals("huawei icd", up.text("root/$icd")); assertEquals("huawei egl", up.text("root/$egl")); assertEquals("ours comp", up.text("root/$comp")) }
+
     /** Real logs, if there are any: DROIDMONY_STARTS names files, "+" before those of starts that came through and "-" before those that did not. */
     @Test fun starts() { for (x in System.getenv("DROIDMONY_STARTS")?.split(':') ?: return) { val s = Startup(); val t = File(x.drop(1)).readText(); var was = 0f; for (c in t.chunked(9000)) { s.feed(c); s.load?.let { assertTrue(it.part >= was); was = it.part } }; s.feed(""); println("$x ${s.load} up=${s.up} ${s.fault?.kind} ${s.fault?.program} ${s.fault?.how}"); assertEquals(x[0] == '-', s.fault != null, x) } }
 
