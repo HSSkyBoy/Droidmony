@@ -596,4 +596,12 @@
 
     <string name="pip_short">子母畫面</string>
     <string name="picture_in_picture">子母畫面</string>
+    <string name="inspecting_packages">正在檢查安裝包…</string>
+    <string name="package_signed">已簽章</string>
+    <string name="package_unsigned">未簽章（將在本機簽章）</string>
+    <string name="declared_permissions">宣告的權限（%1$s）</string>
+    <string name="no_permissions_requested">未要求額外權限</string>
+    <string name="grant_acl_permissions">授予套件宣告的 ACL 權限</string>
+    <string name="grant_acl_permissions_note">關閉後，本機簽章時僅授予一般權限。</string>
+    <string name="too_many_entries_in_app">.app 套件內模組過多</string>
 </resources>

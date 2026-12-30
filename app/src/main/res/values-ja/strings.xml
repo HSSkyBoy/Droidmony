@@ -650,4 +650,12 @@
 
     <string name="pip_short">PiP</string>
     <string name="picture_in_picture">ピクチャ・イン・ピクチャ</string>
+    <string name="inspecting_packages">パッケージを確認しています…</string>
+    <string name="package_signed">署名済み</string>
+    <string name="package_unsigned">未署名（端末で署名します）</string>
+    <string name="declared_permissions">要求されている権限（%1$s）</string>
+    <string name="no_permissions_requested">特別な権限は要求されていません</string>
+    <string name="grant_acl_permissions">宣言されたACL権限を付与</string>
+    <string name="grant_acl_permissions_note">オフにすると、Droidmonyで署名するとき通常権限のみ付与します。</string>
+    <string name="too_many_entries_in_app">.appアーカイブ内のパッケージが多すぎます</string>
 </resources>

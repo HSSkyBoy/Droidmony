@@ -649,5 +649,12 @@
     <string name="that_did_not_work">恢复出厂设置失败：%1$s</string>
     <string name="deleting_recovery">正在清除…</string>
     <string name="droidmony_recovery">Droidmony 恢复模式</string>
-
+    <string name="inspecting_packages">正在检查安装包…</string>
+    <string name="package_signed">已签名</string>
+    <string name="package_unsigned">未签名（将在本机签名）</string>
+    <string name="declared_permissions">声明的权限（%1$s）</string>
+    <string name="no_permissions_requested">未请求额外权限</string>
+    <string name="grant_acl_permissions">授予包内声明的 ACL 权限</string>
+    <string name="grant_acl_permissions_note">关闭后，本机签名时仅授予普通权限。</string>
+    <string name="too_many_entries_in_app">.app 包内模块过多</string>
 </resources>

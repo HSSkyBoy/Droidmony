@@ -132,24 +132,84 @@ object Installer {
             at(0, d.name); val gone = File(c.filesDir, "gone.$id." + System.currentTimeMillis()); if (!Store.folder(c, id).renameTo(gone)) throw IOException(id); Store.confFile(c, id).delete(); Store.parameters(c, id).delete(); Store.picture(c, id).delete(); Tree(c, id).forget(); wipe(gone) } }
 
     // ---- apps ----
+    private const val MAX_APP_ENTRIES = 200; private const val KEEP_FREE_BYTES = 512L shl 20
+    class CheckedPkg(val name: String, val size: Long, val modules: List<Signer.Inspection> = emptyList(), val error: String? = null) {
+        val ok get() = error == null && modules.isNotEmpty()
+        val bundle get() = modules.map { it.bundle }.distinct().joinToString()
+        val signed get() = modules.isNotEmpty() && modules.all { it.signed }
+        val anyUnsigned get() = modules.any { !it.signed }
+        val permissions get() = modules.flatMap { it.permissions }.distinct()
+    }
+    private class PkgSource(val name: String, val open: () -> java.io.InputStream)
+
     fun name(c: Context, u: Uri): String = try { c.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } catch (e: Exception) { null } ?: u.lastPathSegment ?: "app.hap"
+    fun uriSize(c: Context, u: Uri): Long = try { c.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null } } catch (_: Exception) { null } ?: 0L
+
+    private fun inspectChannel(ch: java.nio.channels.FileChannel, nm: String, scratch: File) =
+        if (nm.endsWith(".app", true)) Signer.inspectApp(ch, scratch) else listOf(Signer.inspect(ch, nm))
+
+    fun inspectUris(c: Context, uris: List<Uri>): List<CheckedPkg> {
+        val scratch = File(c.cacheDir, "inspect").apply { mkdirs() }
+        return uris.map { u -> val nm = name(c, u); val sz = uriSize(c, u)
+            try {
+                val pfd = try { c.contentResolver.openFileDescriptor(u, "r") } catch (_: Exception) { null }
+                val direct = if (pfd != null) {
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { fis ->
+                        val ch = fis.channel
+                        val chSize = try { ch.size() } catch (_: IOException) { -1L }
+                        if (chSize > 0L) CheckedPkg(nm, maxOf(sz, chSize), inspectChannel(ch, nm, scratch)) else null
+                    }
+                } else null
+                if (direct != null) direct else {
+                    val tmp = File.createTempFile("uri-", ".pkg", scratch)
+                    try {
+                        var copied = 0L
+                        (c.contentResolver.openInputStream(u) ?: throw IOException(nm)).use { inp ->
+                            tmp.outputStream().use { out -> val b = ByteArray(1 shl 16)
+                                while (true) { val k = inp.read(b); if (k < 0) break; copied += k; if (copied and 0x3fffffL < k && free(c) < KEEP_FREE_BYTES) throw IOException(Store.say(c)(R.string.android_has_too_little_free)); out.write(b, 0, k) } } }
+                        java.nio.channels.FileChannel.open(tmp.toPath(), java.nio.file.StandardOpenOption.READ).use { ch -> CheckedPkg(nm, copied, inspectChannel(ch, nm, scratch)) }
+                    } finally { tmp.delete() }
+                }
+            } catch (e: Exception) { CheckedPkg(nm, sz, error = e.message ?: "$e") }
+        }
+    }
+
+    fun inspectFiles(c: Context, files: List<File>): List<CheckedPkg> {
+        val home = c.filesDir.canonicalFile.path + File.separator; val scratch = File(c.cacheDir, "inspect").apply { mkdirs() }
+        return files.map { f ->
+            try {
+                val can = f.canonicalFile; if (!can.path.startsWith(home)) throw IOException("outside app storage")
+                java.nio.channels.FileChannel.open(can.toPath(), java.nio.file.StandardOpenOption.READ).use { ch -> CheckedPkg(f.name, ch.size(), inspectChannel(ch, f.name, scratch)) }
+            } catch (e: Exception) { CheckedPkg(f.name, f.length(), error = e.message ?: "$e") }
+        }
+    }
 
     /** HAP and HSP files, or an .app package, which is a zip of them. Installed by HarmonyOS' own bundle manager. Signed packages keep their original signature unless `resign` is explicitly enabled; unsigned ones are signed here. */
-    fun hap(c: Context, id: String, files: List<Uri>, say: Say, resign: Boolean = false): Job {
-        val names = files.map { name(c, it) }; val dir = File(Store.root(c, id), "data/local/tmp/droidmony-" + System.currentTimeMillis().toString(36))
+    fun hap(c: Context, id: String, files: List<Uri>, say: Say, resign: Boolean = false, grantAcls: Boolean = true): Job =
+        installPackages(c, id, files.map { u -> val nm = name(c, u); PkgSource(nm) { c.contentResolver.openInputStream(u) ?: throw IOException(nm) } }, say, resign, grantAcls)
+
+    fun hapFiles(c: Context, id: String, files: List<File>, say: Say, resign: Boolean = false, grantAcls: Boolean = true, deleteAfter: Boolean = false): Job {
+        val home = c.filesDir.canonicalFile.path + File.separator
+        val checked = files.map { it.canonicalFile.also { can -> require(can.path.startsWith(home)) { it.name } } }
+        return installPackages(c, id, checked.map { f -> PkgSource(f.name) { f.inputStream() } }, say, resign, grantAcls) { if (deleteAfter) checked.forEach { it.delete() } }
+    }
+
+    private fun installPackages(c: Context, id: String, sources: List<PkgSource>, say: Say, resign: Boolean, grantAcls: Boolean, onSuccess: () -> Unit = {}): Job {
+        val names = sources.map { it.name }; val dir = File(Store.root(c, id), "data/local/tmp/droidmony-" + System.currentTimeMillis().toString(36))
         return go(Job(names.joinToString(), id, listOf(say(R.string.hand_over_the_files), say(R.string.check_the_signature), say(R.string.harmonyos_installs), say(R.string.tidy_up))), { if (dir.exists()) wipe(dir) }) {
             at(0); if (!Store.running().containsKey(id)) throw IOException(say(R.string.start_harmonyos_first)); if (!dir.mkdirs()) throw IOException("$dir"); Os.chmod(dir.path, 511); var n = 0
-            fun put(i: java.io.InputStream, as_: String) { val f = File(dir, "${n++}-" + as_.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.takeLast(80)); f.outputStream().use { o -> val b = ByteArray(1 shl 16); var all = 0L; while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); all += k; if (all and 0xfffff < b.size) on(null, "${f.name}  ${Meter.size(all)}") } }; Os.chmod(f.path, 420) }
-            files.forEachIndexed { k, u -> (c.contentResolver.openInputStream(u) ?: throw IOException(names[k])).use { i ->
-                if (names[k].endsWith(".app", true)) ZipInputStream(i.buffered()).use { z -> while (true) { val e = z.nextEntry ?: break; if (!e.isDirectory && (e.name.endsWith(".hap", true) || e.name.endsWith(".hsp", true))) put(z, e.name) } } else put(i, names[k].let { if (it.endsWith(".hap", true) || it.endsWith(".hsp", true)) it else "$it.hap" }) } }
+            fun put(i: java.io.InputStream, as_: String) { val f = File(dir, "${n++}-" + as_.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }.takeLast(80)); f.outputStream().use { o -> val b = ByteArray(1 shl 16); var all = 0L; var sinceCheck = 0L; while (true) { val k = i.read(b); if (k < 0) break; sinceCheck += k; if (sinceCheck >= 4L shl 20) { sinceCheck = 0; if (free(c) < KEEP_FREE_BYTES) throw IOException(say(R.string.android_has_too_little_free)) }; o.write(b, 0, k); all += k; if (all and 0xfffff < b.size) on(null, "${f.name}  ${Meter.size(all)}") } }; Os.chmod(f.path, 420) }
+            sources.forEach { src -> src.open().use { i ->
+                if (src.name.endsWith(".app", true)) ZipInputStream(i.buffered()).use { z -> var entries = 0; while (true) { val e = z.nextEntry ?: break; if (++entries > MAX_APP_ENTRIES) throw IOException(say(R.string.too_many_entries_in_app)); if (!e.isDirectory && (e.name.endsWith(".hap", true) || e.name.endsWith(".hsp", true))) put(z, e.name) } } else put(i, src.name.let { if (it.endsWith(".hap", true) || it.endsWith(".hsp", true)) it else "$it.hap" }) } }
             if (n == 0) throw IOException(say(R.string.no_hap_inside))
             val path = "/data/local/tmp/${dir.name}"; val key = keys(c); val known = Signer.trusted(security(c, id), key)
-            fun sign() { if (!known) throw IOException(say(R.string.packages_without_a_signature_need)); val all = dir.listFiles()!!.sortedBy { it.name }; val may = all.groupBy({ Signer.about(it).bundle }, { Signer.about(it).permissions }).mapValues { it.value.flatten().distinct() }
-                all.forEachIndexed { k, f -> val t = File(dir, f.name + ".new"); Signer.hap(f, t, key, may[Signer.about(f).bundle]!!) { on((k + it) / all.size, f.name) }; Os.chmod(t.path, 420); if (!t.renameTo(f)) throw IOException("$f") } }
+            val inspected = dir.listFiles()!!.sortedBy { it.name }.associateWith { Signer.inspect(it) }
+            fun sign() { if (!known) throw IOException(say(R.string.packages_without_a_signature_need)); val all = inspected.keys.toList(); val may = all.groupBy({ inspected.getValue(it).bundle }, { inspected.getValue(it).permissions }).mapValues { it.value.flatten().distinct() }
+                all.forEachIndexed { k, f -> val t = File(dir, f.name + ".new"); val b = inspected.getValue(f).bundle; try { Signer.hap(f, t, key, may.getValue(b), acls = if (grantAcls) null else emptyList()) { on((k + it) / all.size, f.name) }; Os.chmod(t.path, 420); java.nio.file.Files.move(t.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) } finally { t.delete() } } }
             fun install(): String { at(2, "bm install"); val one = dir.listFiles()!!; val a = Store.shell(c, id, "bm install -r -p " + Store.quote(if (one.size == 1) "$path/${one[0].name}" else path), 300); main.post { log.addAll(a.text.lines()) }; return a.text.ifBlank { "bm: ${a.code}" } }
             val devMode = "=true" in Store.read(File(Store.root(c, id), ".fake/proc/dsmm/developer"))
             ensureProfileDirs(Store.root(c, id))
-            at(1); var own = dir.listFiles()!!.any { !Signer.signed(it) }; if (own) sign(); var a = install()
+            at(1); var own = inspected.values.any { !it.signed }; if (own) sign(); var a = install()
             // keep the original signature by default; only re-sign on failure when the user explicitly opted in
             if (!own && "successfully" !in a && resign && untrusted.containsMatchIn(a)) { own = true; at(1); sign(); a = install() }
             at(3); wipe(dir); if ("successfully" !in a) {
@@ -163,6 +223,7 @@ object Installer {
                 }
                 throw IOException(prefix + msg)
             }
+            onSuccess()
         }
     }
     private val untrusted = Regex("signature|not trusted|pkcs7|provision|unauthorized|certificate|95682(5[7-9]|6[0-6])|956832[0-9]|9568404|9568423", RegexOption.IGNORE_CASE); private val deliveryProfileFail = Regex("9568404|delivery sign profile", RegexOption.IGNORE_CASE); private val profileBad = Regex("provision|udid|device|unauthorized|certificate|not trusted|signature|95682(5[7-9]|6[0-6])|956832[0-9]|9568423", RegexOption.IGNORE_CASE); private val other = Regex("9568332|sign info inconsistent", RegexOption.IGNORE_CASE)

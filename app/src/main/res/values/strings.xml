@@ -712,5 +712,12 @@
     <string name="that_did_not_work">That did not work: %1$s</string>
     <string name="deleting_recovery">Deleting…</string>
     <string name="droidmony_recovery">Droidmony recovery</string>
-
+    <string name="inspecting_packages">Checking packages…</string>
+    <string name="package_signed">Signed</string>
+    <string name="package_unsigned">Unsigned (will be signed on phone)</string>
+    <string name="declared_permissions">Declared permissions (%1$s)</string>
+    <string name="no_permissions_requested">No special permissions requested</string>
+    <string name="grant_acl_permissions">Grant declared ACL permissions</string>
+    <string name="grant_acl_permissions_note">Turn off to grant normal permissions only when Droidmony signs this package.</string>
+    <string name="too_many_entries_in_app">Too many packages inside the .app archive</string>
 </resources>
