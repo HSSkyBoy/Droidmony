@@ -26,10 +26,15 @@ class Job(val title: String, val device: String?, val steps: List<String>, priva
 }
 
 /** Where a new container's system comes from: HUAWEI's server, or a package the user has. */
-class Firm(val name: String, val url: String? = null, val uri: Uri? = null, val pack: Pack? = null) {
-    fun source(c: Context, stop: () -> Boolean, waiting: (Boolean) -> Unit): Source = if (url != null) NetSource(url, stop, waiting) else {
-        val f = c.contentResolver.openFileDescriptor(uri!!, "r") ?: throw IOException(name)
-        try { val s = android.os.ParcelFileDescriptor.AutoCloseInputStream(f); FileSource(s.channel, s) } catch (e: IOException) { try { f.close() } catch (_: IOException) {}; throw IOException(Store.say(c)(R.string.the_zip_cannot_be_read)) } }
+class Firm(val name: String, val url: String? = null, val uri: Uri? = null, val file: File? = null, val pack: Pack? = null) {
+    fun source(c: Context, stop: () -> Boolean, waiting: (Boolean) -> Unit): Source = when {
+        url != null -> NetSource(url, stop, waiting)
+        file != null -> { val r = java.io.RandomAccessFile(file, "r"); FileSource(r.channel, r) }
+        else -> {
+            val f = c.contentResolver.openFileDescriptor(uri!!, "r") ?: throw IOException(name)
+            try { val s = android.os.ParcelFileDescriptor.AutoCloseInputStream(f); FileSource(s.channel, s) } catch (e: IOException) { try { f.close() } catch (_: IOException) {}; throw IOException(Store.say(c)(R.string.the_zip_cannot_be_read)) }
+        }
+    }
 }
 
 /** Makes, copies and removes devices, and installs apps. One thing at a time, on a thread of its own. */
@@ -70,26 +75,71 @@ object Installer {
      * A new container out of an update package. The package is read once from front to back, from the server or the file, and never stored: each image lies on the phone only until its files are taken out,
      * and while that happens the next one already comes in.
      */
-    fun install(c: Context, from: Firm, name: String, kind: String, say: Say): Job {
+    fun install(c: Context, from: Firm, name: String, kind: String, say: Say, keepZip: Boolean = false): Job {
         val id = Fleet.fresh(Store.all(c).map { it.id } + jobs.filter { it.running }.mapNotNull { it.device } + (c.filesDir.list()?.toList() ?: emptyList())); val part = File(c.filesDir, "part.$id"); val net = from.url != null
-        val j = Job(name, id, listOf(say(R.string.check_the_firmware), if (net) say(R.string.download_and_unpack) else say(R.string.unpack), say(R.string.unpack_the_rest), say(R.string.adapt_it_to_the_phone), say(R.string.make_the_security_chip), say(R.string.finish)), if (net) listOf(1f, 90f, 5f, 2f, 1f, 1f) else listOf(1f, 80f, 15f, 2f, 1f, 1f), kind == "pc")
-        j.again = { install(c, from, name, kind, say) }; val hands = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val cachedFlow = net && keepZip
+        val steps = if (cachedFlow) listOf(say(R.string.check_the_firmware), say(R.string.download_and_save_package), say(R.string.unpack), say(R.string.unpack_the_rest), say(R.string.adapt_it_to_the_phone), say(R.string.make_the_security_chip), say(R.string.finish))
+            else listOf(say(R.string.check_the_firmware), if (net) say(R.string.download_and_unpack) else say(R.string.unpack), say(R.string.unpack_the_rest), say(R.string.adapt_it_to_the_phone), say(R.string.make_the_security_chip), say(R.string.finish))
+        val shares = if (cachedFlow) listOf(1f, 60f, 30f, 5f, 2f, 1f, 1f) else if (net) listOf(1f, 90f, 5f, 2f, 1f, 1f) else listOf(1f, 80f, 15f, 2f, 1f, 1f)
+        val j = Job(name, id, steps, shares, kind == "pc")
+        j.again = { install(c, from, name, kind, say, keepZip) }; val hands = java.util.concurrent.Executors.newSingleThreadExecutor()
         return go(j, { hands.shutdownNow(); hands.awaitTermination(60, TimeUnit.SECONDS); if (part.exists()) wipe(part) }) {
             at(0); val root = File(part, "root"); var now: java.util.concurrent.Future<*>? = null; var what = ""
             fun rest() { try { now?.get() } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e } }
-            val pack = from.source(c, { stop }) { w -> main.post { waiting = w } }.use { s ->
-                val p = Firmware.look(s); val need = Firmware.room(p.offer?.kind ?: kind).first; if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
-                if (!root.mkdirs()) throw IOException("$root")
-                fun take(n: String, f: File) { if (stop) throw Stopped(); if (n.startsWith("updater")) Firmware.ramdisk(f, File(part, "recovery").also { it.mkdirs() })
-                    else { val all = n == "system"; val e = android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { Image.unpack(it.fd, if (all) "system" else "", if (all) "" else "/$n", root.path, "/sys_prod/variant/region_comm/china/ai_model/llm", object : Image.Ear { override fun at(bytes: Long, name: String): Boolean { what = "$n  ${Meter.size(bytes)}"; return !stop } }) }; if (stop) throw Stopped(); if (e.isNotEmpty()) throw IOException("$n: $e") }; if (!f.delete()) throw IOException("$f"); what = "" }
-                at(1); var seen = 0L; var then = System.nanoTime(); var pace = 0.0
+            fun take(n: String, f: File) { if (stop) throw Stopped(); if (n.startsWith("updater")) Firmware.ramdisk(f, File(part, "recovery").also { it.mkdirs() })
+                else { val all = n == "system"; val e = android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { Image.unpack(it.fd, if (all) "system" else "", if (all) "" else "/$n", root.path, "/sys_prod/variant/region_comm/china/ai_model/llm", object : Image.Ear { override fun at(bytes: Long, name: String): Boolean { what = "$n  ${Meter.size(bytes)}"; return !stop } }) }; if (stop) throw Stopped(); if (e.isNotEmpty()) throw IOException("$n: $e") }; if (!f.delete()) throw IOException("$f"); what = "" }
+            fun unpackFrom(s: Source, p: Pack, stepIdx: Int) {
+                at(stepIdx); var seen = 0L; var then = System.nanoTime(); var pace = 0.0
                 Firmware.unpack(s, p, part, { n -> if (stop) throw Stopped(); val t = System.nanoTime(); if (t - then > 700_000_000L) { val v = (n - seen) / ((t - then) / 1e9); pace = if (pace == 0.0) v else pace * .8 + v * .2; seen = n; then = t; val v2 = pace; main.post { speed = v2.toLong(); left = if (v2 > 1) ((p.packed - n) / v2).toLong() else null }; on(n.toFloat() / p.packed, "${Meter.size(n)} / ${Meter.size(p.packed)}") } }) { n, f -> rest(); now = hands.submit { take(n, f) } }
-                p
             }
-            main.post { speed = 0; left = null }; at(2); while (now?.isDone == false) { on(null, what); Thread.sleep(300) }; rest(); hands.shutdown(); if (!File(part, "recovery/bin/updater").exists()) log("no recovery program")
-            at(3); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered()) }; Firmware.adjust(part, k, mine); mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
-            at(4); Chip.provision(File(root, "dev/msh_tee"))
-            at(5); val conf = Fleet.adopt("", k, name); conf[Fleet.VERSION] = pack.offer?.version ?: pack.version; conf[Fleet.MODEL] = pack.offer?.name ?: pack.model.substringBefore(';'); val r = born(c, k, if (net) "net" else "file"); r[Record.VERSION] = conf[Fleet.VERSION]; r[Record.MODEL] = conf[Fleet.MODEL]; r[Record.PACKAGE] = pack.version; r[Record.CODES] = pack.model; r[Record.SOURCE] = pack.offer?.id ?: from.name; r[Record.SIZE] = "${pack.size}"; Record.write(part, r); val to = Store.folder(c, id); if (!part.renameTo(to)) throw IOException("$to"); Store.write(Store.confFile(c, id), conf.toString())
+            var usedLocal = !net
+            val baseStep = if (cachedFlow) 1 else 0
+            val pack = if (!cachedFlow) {
+                from.source(c, { stop }) { w -> main.post { waiting = w } }.use { s ->
+                    val p = Firmware.look(s); val need = Firmware.room(p.offer?.kind ?: kind).first; if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
+                    if (!root.mkdirs()) throw IOException("$root")
+                    unpackFrom(s, p, 1); p
+                }
+            } else {
+                val url = from.url!!; val offer = Firmware.offers.firstOrNull { try { NetSource.clean(it.url) == NetSource.clean(url) } catch (_: IOException) { false } }
+                val scan = FirmwareStore.scan(c)
+                val hit = FirmwareStore.findMatch(scan, offer, url)
+                val localFirm = if (hit != null) {
+                    usedLocal = true; at(1, hit.name); on(1f, Meter.size(hit.size)); hit.toFirm()
+                } else {
+                    NetSource(url, { stop }, { w -> main.post { waiting = w } }).use { ns ->
+                        val p = Firmware.look(ns)
+                        val already = FirmwareStore.findPartial(scan, offer ?: p.offer, url)?.downloaded ?: 0L
+                        val need = Firmware.room(p.offer?.kind ?: kind).first + maxOf(0L, ns.size - already)
+                        if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
+                        at(1)
+                        if (already > 0L) on(already.toFloat() / ns.size.coerceAtLeast(1), "${Meter.size(already)} / ${Meter.size(ns.size)}")
+                        var seen = already; var then = System.nanoTime(); var pace = 0.0
+                        val saved = FirmwareStore.downloadToCache(c, ns, url, offer ?: p.offer, p, { stop }) { done, total ->
+                            if (stop) throw Stopped()
+                            val t = System.nanoTime()
+                            if (t - then > 700_000_000L) {
+                                val v = (done - seen).coerceAtLeast(0) / ((t - then) / 1e9)
+                                pace = if (pace == 0.0) v else pace * .8 + v * .2; seen = done; then = t; val v2 = pace
+                                main.post { speed = v2.toLong(); left = if (v2 > 1) ((total - done) / v2).toLong() else null }
+                                on(done.toFloat() / total.coerceAtLeast(1), "${Meter.size(done)} / ${Meter.size(total)}")
+                            }
+                        }
+                        main.post { speed = 0; left = null; waiting = false }; saved
+                    }
+                }
+                localFirm.source(c, { stop }) { }.use { s ->
+                    val p = localFirm.pack ?: Firmware.look(s)
+                    val need = Firmware.room(p.offer?.kind ?: kind).first
+                    if (free(c) < need) throw IOException(say(R.string.not_enough_space_needed, Meter.size(need)))
+                    if (!root.mkdirs()) throw IOException("$root")
+                    unpackFrom(s, p, 2); p
+                }
+            }
+            main.post { speed = 0; left = null }; at(2 + baseStep); while (now?.isDone == false) { on(null, what); Thread.sleep(300) }; rest(); hands.shutdown(); if (!File(part, "recovery/bin/updater").exists()) log("no recovery program")
+            at(3 + baseStep); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered()) }; Firmware.adjust(part, k, mine); mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
+            at(4 + baseStep); Chip.provision(File(root, "dev/msh_tee"))
+            at(5 + baseStep); val conf = Fleet.adopt("", k, name); conf[Fleet.VERSION] = pack.offer?.version ?: pack.version; conf[Fleet.MODEL] = pack.offer?.name ?: pack.model.substringBefore(';'); val r = born(c, k, if (usedLocal) "file" else "net"); r[Record.VERSION] = conf[Fleet.VERSION]; r[Record.MODEL] = conf[Fleet.MODEL]; r[Record.PACKAGE] = pack.version; r[Record.CODES] = pack.model; r[Record.SOURCE] = pack.offer?.id ?: from.name; r[Record.SIZE] = "${pack.size}"; Record.write(part, r); val to = Store.folder(c, id); if (!part.renameTo(to)) throw IOException("$to"); Store.write(Store.confFile(c, id), conf.toString())
         }
     }
     private fun Job.log(t: String) { main.post { log.add(t) } }
