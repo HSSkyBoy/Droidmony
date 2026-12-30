@@ -544,6 +544,8 @@
     <string name="limited_harmonyos_can_stop_with">مقيّد: قد يتوقف HarmonyOS عند إطفاء الشاشة</string>
     <string name="limited_harmonyos_can_end_halfway">مقيّد: قد ينتهي HarmonyOS في منتصف الطريق</string>
     <string name="name_of_the_wi_fi">اسم Wi-Fi</string>
+    <string name="shizuku_not_installed">غير مثبّت</string>
+    <string name="shizuku_not_running">غير قيد التشغيل</string>
     <string name="all_in_androids_settings">الكل في إعدادات Android</string>
     <string name="about_droidmony">حول Droidmony</string>
     <string name="runs_harmonyos_own_programs_as">يشغّل برامج HarmonyOS الأصلية كعمليات عادية لتطبيق Android؛ دون آلة افتراضية ودون root. الـ firmware خاص بـ HUAWEI وليس جزءًا من التطبيق، والتطبيق غير مطوّر أو معتمد من HUAWEI.</string>
