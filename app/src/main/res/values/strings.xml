@@ -720,4 +720,13 @@
     <string name="grant_acl_permissions">Grant declared ACL permissions</string>
     <string name="grant_acl_permissions_note">Turn off to grant normal permissions only when Droidmony signs this package.</string>
     <string name="too_many_entries_in_app">Too many packages inside the .app archive</string>
+    <string name="send_from_browser">Send from computer (LAN)</string>
+    <string name="send_from_browser_note">Upload .hap, .hsp or .app files from a browser on the same Wi-Fi or hotspot</string>
+    <string name="drop_hap_or_choose">Drop .hap / .hsp / .app files here, or tap to choose</string>
+    <string name="open_address_in_browser">Open in browser (tap to copy)</string>
+    <string name="lan_closes_in">Closes automatically in %1$s</string>
+    <string name="no_lan_address">No Wi-Fi or hotspot IPv4 found. Connect to Wi-Fi, enable hotspot, or use adb forward on 127.0.0.1.</string>
+    <string name="uploading_package">Receiving %1$s…</string>
+    <string name="received_packages">Received (%1$s)</string>
+    <string name="lan_url_copied">Address copied to clipboard</string>
 </resources>

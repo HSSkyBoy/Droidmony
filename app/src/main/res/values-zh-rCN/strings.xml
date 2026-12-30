@@ -657,4 +657,13 @@
     <string name="grant_acl_permissions">授予包内声明的 ACL 权限</string>
     <string name="grant_acl_permissions_note">关闭后，本机签名时仅授予普通权限。</string>
     <string name="too_many_entries_in_app">.app 包内模块过多</string>
+    <string name="send_from_browser">从电脑发送（局域网）</string>
+    <string name="send_from_browser_note">在同一 Wi-Fi 或热点下通过浏览器上传 .hap、.hsp 或 .app</string>
+    <string name="drop_hap_or_choose">将 .hap / .hsp / .app 拖放到此处，或点击选择文件</string>
+    <string name="open_address_in_browser">在浏览器打开（点击复制网址）</string>
+    <string name="lan_closes_in">%1$s 后自动关闭</string>
+    <string name="no_lan_address">未检测到局域网或热点 IPv4。请连接 Wi-Fi、开启热点，或使用 adb forward 访问 127.0.0.1。</string>
+    <string name="uploading_package">正在接收 %1$s…</string>
+    <string name="received_packages">已接收（%1$s）</string>
+    <string name="lan_url_copied">已复制网址到剪贴板</string>
 </resources>

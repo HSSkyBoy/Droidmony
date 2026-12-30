@@ -604,4 +604,13 @@
     <string name="grant_acl_permissions">授予套件宣告的 ACL 權限</string>
     <string name="grant_acl_permissions_note">關閉後，本機簽章時僅授予一般權限。</string>
     <string name="too_many_entries_in_app">.app 套件內模組過多</string>
+    <string name="send_from_browser">從電腦傳送（區域網路）</string>
+    <string name="send_from_browser_note">在同一 Wi-Fi 或熱點下透過瀏覽器上傳 .hap、.hsp 或 .app</string>
+    <string name="drop_hap_or_choose">將 .hap / .hsp / .app 拖放到此處，或點擊選擇檔案</string>
+    <string name="open_address_in_browser">在瀏覽器開啟（點擊複製網址）</string>
+    <string name="lan_closes_in">%1$s 後自動關閉</string>
+    <string name="no_lan_address">未偵測到區域網路或熱點 IPv4。請連接 Wi-Fi、開啟熱點，或使用 adb forward 連線 127.0.0.1。</string>
+    <string name="uploading_package">正在接收 %1$s…</string>
+    <string name="received_packages">已接收（%1$s）</string>
+    <string name="lan_url_copied">已複製網址到剪貼簿</string>
 </resources>

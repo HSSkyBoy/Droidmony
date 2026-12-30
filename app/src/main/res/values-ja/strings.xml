@@ -658,4 +658,13 @@
     <string name="grant_acl_permissions">宣言されたACL権限を付与</string>
     <string name="grant_acl_permissions_note">オフにすると、Droidmonyで署名するとき通常権限のみ付与します。</string>
     <string name="too_many_entries_in_app">.appアーカイブ内のパッケージが多すぎます</string>
+    <string name="send_from_browser">パソコンから送る（LAN）</string>
+    <string name="send_from_browser_note">同じWi-Fiまたはテザリング上のブラウザから .hap / .hsp / .app をアップロード</string>
+    <string name="drop_hap_or_choose">.hap / .hsp / .app をここにドロップするか、タップして選択</string>
+    <string name="open_address_in_browser">ブラウザで開く（タップでコピー）</string>
+    <string name="lan_closes_in">%1$s 後に自動で閉じます</string>
+    <string name="no_lan_address">Wi-FiまたはテザリングのIPv4が見つかりません。Wi-Fiに接続するかテザリングを有効にするか、adb forwardで127.0.0.1を使用してください。</string>
+    <string name="uploading_package">%1$s を受信しています…</string>
+    <string name="received_packages">受信済み（%1$s）</string>
+    <string name="lan_url_copied">アドレスをコピーしました</string>
 </resources>
