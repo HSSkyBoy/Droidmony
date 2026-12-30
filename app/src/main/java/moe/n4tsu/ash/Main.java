@@ -298,18 +298,19 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   public void onBackPressed() { key(158); }  // older Androids; the newer ones ask the callback set in onCreate
   /** HarmonyOS' own description of the screen belongs to the phone the ROM was made for: size of things (a phone is 360 units wide) and the place of the camera hole come from this one. */
   void screen() throws IOException { File f = new File(root, "sys_prod/etc/window/resources/display_manager_config.xml"), o = new File(base, "display_manager_config.xml"); if (!f.exists()) return; if (!o.exists()) java.nio.file.Files.copy(f.toPath(), o.toPath());
-    android.view.WindowMetrics wm = getWindowManager().getMaximumWindowMetrics(); android.graphics.Rect b = wm.getBounds(); int w = Math.min(b.width(), b.height());
+    android.view.WindowMetrics wm = getWindowManager().getMaximumWindowMetrics(); android.graphics.Rect b = wm.getBounds(); int w = Math.min(b.width(), b.height()), h = Math.max(b.width(), b.height());
     droidmony.Cutout cutout = null;
     if (!pc) {
       DisplayCutout c = wm.getWindowInsets().getDisplayCutout(); if (c == null && getDisplay() != null) c = getDisplay().getCutout();
       droidmony.Cutout top = null, path = null;
-      if (c != null && b.width() < b.height()) {
-        android.graphics.Rect t = c.getBoundingRectTop();
-        if (!t.isEmpty()) top = new droidmony.Cutout(t.left, t.top, t.width(), t.height());
+      if (c != null) {
+        int rot = getDisplay() != null ? rotation() : 0;
+        android.graphics.Rect t = rot == 1 ? c.getBoundingRectLeft() : rot == 2 ? c.getBoundingRectBottom() : rot == 3 ? c.getBoundingRectRight() : c.getBoundingRectTop();
+        if (!t.isEmpty()) top = Panel.Companion.unrotateCutout(new droidmony.Cutout(t.left, t.top, t.width(), t.height()), w, h, rot);
         android.graphics.Path p = c.getCutoutPath();
         if (p != null) { android.graphics.RectF rf = new android.graphics.RectF(); p.computeBounds(rf, true);
           int l = Math.round(rf.left), tp = Math.round(rf.top), pw = Math.round(rf.right) - l, ph = Math.round(rf.bottom) - tp;
-          if (pw > 0 && ph > 0) path = new droidmony.Cutout(l, tp, pw, ph); }
+          if (pw > 0 && ph > 0) path = Panel.Companion.unrotateCutout(new droidmony.Cutout(l, tp, pw, ph), w, h, rot); }
       }
       cutout = Panel.Companion.cutout(conf.get(droidmony.Settings.CUTOUT), w, top, path);
     }
