@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 /** Optional multi-process Shizuku bridge backed by RikkaApps/Shizuku-API. */
 object ShizukuBridge {
     const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
-    const val SHIZUKU_RELEASES_URL = "https://github.com/RikkaApps/Shizuku/releases"
+    const val SHIZUKU_URL = "https://github.com/HSSkyBoy/Shizuku"
     private const val REQ_CODE = 0x5348
 
     enum class Status { NOT_INSTALLED, NOT_RUNNING, NEEDS_PERMISSION, READY }
@@ -133,7 +133,7 @@ object ShizukuBridge {
 
     @JvmStatic fun openShizuku(context: Context) {
         val launch = try { context.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG) } catch (_: Throwable) { null }
-        val intent = launch ?: Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_RELEASES_URL))
+        val intent = launch ?: Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_URL))
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try { context.startActivity(intent) } catch (e: Throwable) { android.util.Log.w("msh", "openShizuku: $e") }
     }

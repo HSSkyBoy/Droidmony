@@ -83,3 +83,5 @@ Droidmony 是独立项目，与 Huawei 和 Google 没有关联。HarmonyOS、HUA
 Droidmony 的灵感来自 [iDroid](https://github.com/tiann/iDroid)，在此衷心感谢。
 
 Mali GPU 的移植由 [adamk324](https://github.com/adamk324) 完成，基于 Mesa 的 PanVK 以及 [panvk-kbase-android](https://github.com/zenithblue-oss/panvk-kbase-android) 针对 Arm 内核驱动的补丁。
+
+可选的系统级桥接能力（如 WLAN 扫描与切换）使用 RikkaApps 的 [Shizuku-API](https://github.com/RikkaApps/Shizuku-API)，并以 [HSSkyBoy/Shizuku](https://github.com/HSSkyBoy/Shizuku) 作为设计标准和推荐版本。
