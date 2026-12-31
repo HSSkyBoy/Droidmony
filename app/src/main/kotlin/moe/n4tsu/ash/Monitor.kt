@@ -24,7 +24,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
     @Volatile var done = false; private set
     private var asked = 0L; @Volatile private var over = false
 
-    private val known = HashMap<String, String>(); private var tracked = emptyList<Int>(); private var scannedAt = 0L
+    private val known = HashMap<String, String>(); @Volatile private var tracked = emptyList<Int>(); @Volatile private var scannedAt = 0L
     private var ticks = emptyMap<Int, Long>(); private var ticksAt = 0L; private var memory = 0L; private var memoryAt = 0L; private var last = Meter.Sample(); private var drawn = 0L; private var drawnAt = 0L; private var rx = 0L; private var tx = 0L; private var netAt = 0L; private var said = ""; private var slept = false
 
     private val power = Meter.Power(); private var chip = 0f; private var chipAt = 0L
@@ -33,7 +33,7 @@ class Monitor(private val c: Context, private val id: String, private val frames
 
     // ---- the start, out of the logs it writes ----
     private val kmsg = File(run, "kmsg"); private val mesa = File(root, "data/log/mesa.log"); private var start = Startup(); private var read = 0L; private var mesaFrom = 0L; private var looked = 0L; private val began = System.currentTimeMillis()
-    @Synchronized private fun fresh() { start = Startup(); read = 0; mesaFrom = mesa.length(); tracked = emptyList(); scannedAt = 0 } // the driver's log goes on over the starts, the kernel's begins anew
+    @Synchronized private fun fresh() { start = Startup(); read = 0; mesaFrom = mesa.length(); scannedAt = 0; tracked = emptyList() } // the driver's log goes on over the starts, the kernel's begins anew
     private fun more(f: File, from: Long): String = try { RandomAccessFile(f, "r").use { r -> val n = r.length(); if (n <= from) "" else { r.seek(from); ByteArray(minOf(n - from, 1L shl 20).toInt()).also { r.readFully(it) }.toString(Charsets.ISO_8859_1) } } } catch (e: IOException) { "" }
     /** Why this start cannot succeed, as soon as the system says so; null as long as it can. */
     @Synchronized fun fault(): Fault? { val now = SystemClock.elapsedRealtime(); if (phase != Stage.INIT || start.up || start.fault != null || now - looked < 400) return start.fault; looked = now
@@ -56,13 +56,14 @@ class Monitor(private val c: Context, private val id: String, private val frames
         val now = SystemClock.elapsedRealtime(); val seen = overlay || now0() - File(run, "watch").lastModified() < 5000
         val pids = ArrayList<Int>(); var stage = phase; val starting = stage == Stage.INIT && !done; val names = ArrayList<String>()
         if (seen || starting) {
-            if (starting || tracked.isEmpty() || now - scannedAt >= 4000) {
-                scannedAt = now; val there = (File("/proc").list() ?: emptyArray()).filter { it[0].isDigit() }; if (starting) known.clear() else known.keys.retainAll(there.toHashSet()) // while it starts, programs still change into others; afterwards each is looked at once
+            var cur = tracked
+            if (starting || cur.isEmpty() || now - scannedAt >= 4000) {
+                val there = (File("/proc").list() ?: emptyArray()).filter { it[0].isDigit() }; if (starting) known.clear() else known.keys.retainAll(there.toHashSet()) // while it starts, programs still change into others; afterwards each is looked at once
                 val found = ArrayList<Int>()
                 for (p in there) { val w = known.getOrPut(p) { Store.read(File("/proc/$p/cmdline")).let { if (it.startsWith("msh\u0000")) it.split('\u0000').getOrNull(2)?.substringAfterLast('/') ?: "" else NONE } }; if (w == NONE) continue; found += p.toInt(); if (starting && w.isNotEmpty()) names += w }
-                tracked = found
+                cur = found; tracked = found; scannedAt = now
             }
-            pids.addAll(tracked)
+            pids.addAll(cur)
         }
         if (stage == Stage.INIT) { // phase INIT stands for "HarmonyOS has been started": how far it is, its programs tell
             stage = if (recovery()) Stage.RECOVERY else Stage.of(names, frames() > 0, done)

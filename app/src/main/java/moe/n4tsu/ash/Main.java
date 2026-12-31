@@ -44,7 +44,9 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   boolean pc /* or a tablet */, pad /* a tablet */; int width, height; final java.util.concurrent.CountDownLatch sized = new java.util.concurrent.CountDownLatch(1); // the computer's HarmonyOS: lies on its side, and the size of its screen is known once the window has turned
   String id; volatile droidmony.Settings conf; long confAt; // which device this is, and what the user chose for it in Droidmony's pages
   Monitor monitor; Overlay overlay;
-  protected void onNewIntent(android.content.Intent i) { super.onNewIntent(i); if (i.getBooleanExtra("stop", false)) off(); if (i.getStringExtra("note") != null) Notices.act(i.getStringExtra("do"), i.getStringExtra("note")); if (i.getBooleanExtra("menu", false)) menu = true; int k = i.getIntExtra("key", 0); if (k > 0) key(k); if (i.getBooleanExtra("keys", false) && touch != null && frames() > 0) { soft.show(!soft.getShown()); devices(); } }
+  final Object napLock = new Object(); boolean nudged; volatile long wakeUntil;
+  void nudge() { synchronized (napLock) { nudged = true; napLock.notifyAll(); } }
+  protected void onNewIntent(android.content.Intent i) { super.onNewIntent(i); if (i.getBooleanExtra("stop", false)) off(); if (i.getStringExtra("note") != null) Notices.act(i.getStringExtra("do"), i.getStringExtra("note")); if (i.getBooleanExtra("menu", false)) { menu = true; nudge(); } int k = i.getIntExtra("key", 0); if (k > 0) key(k); if (i.getBooleanExtra("keys", false) && touch != null && frames() > 0) { soft.show(!soft.getShown()); devices(); } }
   /** Settings that count at once: the overlay, the volume keys, what HarmonyOS is told about the network, the time zone. */
   void changed() { long t = Store.confFile(this, id).lastModified(); if (t == confAt) return; confAt = t; conf = Store.conf(this, id); if (net != null) { net.conf = conf; net.save(); } zone(); Notices.follow(this, id, root, conf.on("notes"), false); h.post(() -> { plate(); pip(); if (conf.on("screen.awake")) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }); }
   /** How the menu is opened is the same for all containers: looked up whenever this window comes to the front. The button is there as long as HarmonyOS has a picture. */
@@ -195,7 +197,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   }
   void seen(android.content.SharedPreferences p) { folding = big || getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle"); if (!folding) return; android.graphics.Rect b = getWindowManager().getMaximumWindowMetrics().getBounds(); String o = big ? "inner" : "outer"; p.edit().putInt(o + "W", Math.min(b.width(), b.height())).putInt(o + "H", Math.max(b.width(), b.height())).apply(); }
   /** Android's phone was folded or unfolded: HarmonyOS follows. */
-  void follows() { if (fold == null || large() == big) return; big = !big; seen(getSharedPreferences("fold", 0)); natural = natural(); unfold(big); }
+  void follows() { if (fold == null || large() == big) return; big = !big; seen(getSharedPreferences("fold", 0)); natural = natural(); unfold(big); if (inFront()) shaking(!senDark); }
   void unfold(boolean in) { if (fold == null || in == inner) return; android.util.Log.i("msh", in ? "unfolded" : "folded"); forgetFingers(); synchronized (turnOf) { face(in); } if (!Flip.plays()) { turns(); hinge(); } posture(pose()); pip(); }
   void turns() { setRequestedOrientation(lying() ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); }
   void unfolds(boolean in) { unfold(in); if (now == Main.this && seen && whose == 1 && view.getHolder().getSurface().isValid()) surfaceChanged(view.getHolder(), 0, width, height); }
@@ -226,7 +228,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   };
   protected void onStart() { super.onStart(); way(); follow(); sky(); pip(); getContentResolver().registerContentObserver(android.provider.Settings.System.getUriFor("screen_brightness"), false, sky); synchronized (turnOf) { now = this; seen = true; }
     getSystemService(DisplayManager.class).registerDisplayListener(displays, h);
-    if (orientation != null && orientation.canDetectOrientation()) orientation.enable(); shaking(!senDark); senWindow(true);
+    if (orientation != null && orientation.canDetectOrientation()) orientation.enable(); shaking(!senDark); senWindow(true); nudge();
   }
   protected void onStop() {
     getContentResolver().unregisterContentObserver(sky);
@@ -288,7 +290,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   /** HarmonyOS switched its screen off: the last picture would stay as if it had hung, so say so and offer a slider that presses the power button. */
   Asleep wake; void wake() { key(116); }
   /** A key of HarmonyOS' own: 116 is the power button, 158 the way back; the volume keys (113 to 115) come as they are pressed. */
-  void key(int code) { new Thread(() -> { for (int v = 1; v >= 0; v--) { java.nio.ByteBuffer o = java.nio.ByteBuffer.allocate(48).order(java.nio.ByteOrder.LITTLE_ENDIAN); long t = System.nanoTime(); ev(o, t, 1, code, v); ev(o, t, 0, 0, 0); try { Os.write(keys, o.array(), 0, 48); Thread.sleep(80); } catch (Exception x) { } } }).start(); }
+  void key(int code) { if (code == 116) { wakeUntil = SystemClock.elapsedRealtime() + 3000L; nudge(); } new Thread(() -> { for (int v = 1; v >= 0; v--) { java.nio.ByteBuffer o = java.nio.ByteBuffer.allocate(48).order(java.nio.ByteOrder.LITTLE_ENDIAN); long t = System.nanoTime(); ev(o, t, 1, code, v); ev(o, t, 0, 0, 0); try { Os.write(keys, o.array(), 0, 48); Thread.sleep(80); } catch (Exception x) { } } }).start(); }
   // ---- a keyboard and a mouse ---- HarmonyOS gets them when Android has them, by cable, Bluetooth or from another program, and loses them with Android: with a keyboard there it keeps its own off the screen.
   static FileDescriptor board, mouse; static final java.util.TreeSet<Integer> held = new java.util.TreeSet<>(); static long ready; static int buttons, mx, my; // ready: HarmonyOS drops what a new device says before it has looked at it, so that waits
   static boolean mknown; static float wheel, wide;
@@ -380,7 +382,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     // no HDR: HarmonyOS then draws everything else darker and expects the panel to shine brighter in return, which an Android app cannot order that way
     // the sound of the boot picture: without these lines it is off, or played at 0 of 15. HarmonyOS reads no parameters from vendor, so they go where it does look
     String bs = "/sys_prod/variant/region_comm/china/resource/media/audio/animationsounds/bootSound.ogg"; int hdr = conf.on("hdr") && android.os.Build.VERSION.SDK_INT >= 34 ? 1 : 0;
-    String log = conf.on(droidmony.Settings.JOURNAL) ? "" : "hilog.loggable.global=W\nhilog.flowctrl.proc.on=true\nhilog.flowctrl.domain.on=true\nhilog.buffersize.global=131072\nhilog.buffersize.app=131072\nhilog.buffersize.core=131072\n";
+    String log = conf.on(droidmony.Settings.JOURNAL) ? "" : "hilog.flowctrl.proc.on=true\nhilog.flowctrl.domain.on=true\nhilog.buffersize.global=131072\nhilog.buffersize.app=131072\nhilog.buffersize.core=131072\n";
     if (new File(root, "sys_prod/etc/param").isDirectory()) put(new File(root, "sys_prod/etc/param/msh.para"), "const.bootanimation.bootsound=15\npersist.graphic.bootsound.enabled=1\n" + (pc ? "" : "const.sys.radio.vendorlib.path=/vendor/lib64/libmsh_ril.z.so\n") + "const.graphics.rgba_1010108_supported=false\npersist.sys.graphic.hdrimage.enabled=" + hdr + "\npersist.sys.graphic.hdrvideo.enabled=" + hdr + "\n" + log + Store.read(Store.parameters(this, id)));
     f = new File(root, "sys_prod/etc/bootanimation/bootanimation_custom_config.json"); if (f.exists() && new File(root + bs).exists()) java.nio.file.Files.write(f.toPath(), new String(java.nio.file.Files.readAllBytes(f.toPath())).replaceAll("(\"cust.bootanimation.sounds\"\\s*:\\s*\")\"", "$1" + bs + "\"").getBytes());
     // recordings without the treatment made for the microphones of Huawei's own machines: it makes the sound of a room ten to twenty times louder
@@ -429,7 +431,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   static int left(boolean end) { int n = 0; File[] ps = new File("/proc").listFiles(); if (ps != null) for (File p : ps) { try (BufferedReader r = new BufferedReader(new FileReader(p + "/cmdline"))) { String l = r.readLine(); if (l == null || droidmony.Fleet.INSTANCE.runtimeRoot(l) == null) continue; n++; if (end) android.os.Process.killProcess(Integer.parseInt(p.getName())); } catch (IOException | NumberFormatException e) { } } return n; }
   static int turn; boolean mine(int t) { synchronized (Main.class) { return t == turn; } }
   /** Runs HarmonyOS until it switches itself off, and starts it again when it asks for that or has broken down. */
-  final Runnable volumeHeld = () -> { if (frames() == 0) menu = true; };
+  final Runnable volumeHeld = () -> { if (frames() == 0) { menu = true; nudge(); } };
   Recovery rec; volatile boolean menu; // the menu is wanted: volume up during the start, or Droidmony's own page
   void boot() throws Exception { int me, quick = 0; synchronized (Main.class) { me = ++turn; } rec = new Recovery(this, root); while (mine(me)) { if (init == null || !init.isAlive()) { rec.rest(); String w = rec.note(); if (!w.isEmpty() || menu) { menu = false; monitor.setPhase(droidmony.Stage.RECOVERY); android.util.Log.i("msh", "recovery: " + (w.isEmpty() ? "wanted by the user" : w)); int r; boolean now = !w.isEmpty(); do { r = rec.official(() -> mine(me), now); now = false; } while (rec.again); rec.taken(); if (r == Recovery.FAILED) { if (w.equals("wipe") && !rec.wiped) { rec.busy(); try { rec.wipe(); } finally { rec.close(); } r = Recovery.START; } else r = rec.menu(() -> mine(me)); } if (r == Recovery.OFF) { if (mine(me)) h.post(this::finishAndRemoveTask); return; } } logo(true); rec.ready(); }
       long t = SystemClock.elapsedRealtime(); boolean off; try { off = once(me); } finally { senSleep(false); } if (!mine(me)) return; if (init == null) { if (bad != null) refuse(bad); return; } android.util.Log.i("msh", "HarmonyOS has ended" + (off ? ": switched off" : ", again")); init.destroyForcibly(); if (helper != null) helper.destroyForcibly(); for (int i = 0; i < 40 && left(true) > 0; i++) Thread.sleep(100); init = helper = null; Inside.forget(); logo(!off && bad == null); forget(); if (bad != null) { refuse(bad); return; } if (off) { h.post(this::finishAndRemoveTask); return; }
@@ -446,8 +448,9 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       Journal.trim(base); if (drawn && !logged && conf.on("log.all")) { logged = true; run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog"); } if (pad) { boolean up = drawn && monitor.getDone(), on = up && Store.read(new File(root, "dev/msh/orientationlock")).equals("0"); if (on != free || !up && pose != 1) h.post(() -> turns(on, up)); } if (drawn && !z) Inside.follow(this, id, monitor.getDone());
       boolean enough = frames() == 0 || drawn && few == 0 && k % 2 != 0 || alive(8);
       h.post(() -> wake.show(z, name(), java.util.TimeZone.getTimeZone(zoneName()))); few = !enough ? few + 1 : 0; if (few == 8) return false;
-      int nap = !drawn ? 50 : z ? 2800 : dark > 0 || few > 0 ? 700 : 1400;
-      for (int i = 0; i < (drawn ? 1 : 14) && (drawn || frames() == 0); i++) Thread.sleep(nap); } return false; }
+      boolean waking = z && SystemClock.elapsedRealtime() < wakeUntil;
+      int nap = !drawn ? 50 : few > 0 || dark > 0 && !z ? 700 : z ? (waking ? 250 : 2800) : 1400;
+      for (int i = 0; i < (drawn ? 1 : 14) && (drawn || frames() == 0) && !menu; i++) { synchronized (napLock) { if (!nudged) napLock.wait(nap); nudged = false; } } } return false; }
   /** Whether at least `need` programs inside HarmonyOS still run; stops reading /proc as soon as that many have answered. */
   static boolean alive(int need) { byte[] b = new byte[5]; String[] ps = new File("/proc").list(); if (ps != null) for (String p : ps) if (!p.isEmpty() && Character.isDigit(p.charAt(0))) try (FileInputStream f = new FileInputStream("/proc/" + p + "/cmdline")) { if (f.read(b) == 5 && b[0] == 'm' && b[1] == 's' && b[2] == 'h' && b[3] == 0 && --need == 0) return true; } catch (IOException e) { } return false; }
   static volatile boolean vibOn;
