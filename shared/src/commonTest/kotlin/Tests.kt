@@ -85,8 +85,9 @@ class Tests {
         assertTrue(noAudio.bgRun); assertFalse(noAudio.bgAudio)
         val noRun = Settings("background.run=0\nbackground.audio=1\n")
         assertFalse(noRun.bgRun); assertFalse(noRun.bgAudio)
-        assertEquals("background.run=0\n", noRun.toString())
         val s = Settings()
+        s[Settings.BG_RUN] = "0"; s[Settings.BG_AUDIO] = "1"
+        assertEquals("background.run=0\n", s.toString())
         s[Settings.BG_RUN] = "1"; s[Settings.BG_AUDIO] = "1"
         assertEquals("", s.toString())
     }
