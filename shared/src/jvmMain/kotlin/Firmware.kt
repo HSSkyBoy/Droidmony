@@ -263,6 +263,22 @@ object Firmware {
     private fun link(f: File, to: String) { place(f); java.nio.file.Files.createSymbolicLink(f.toPath(), java.nio.file.Paths.get(to)) }
 
     // ---- Droidmony's own files, which come as an archive (tools/pack.sh) ----
+    /** Opens a packed tar stream (msh.bin): supports XZ, gzip, or an uncompressed tar stream. */
+    fun openArchive(raw: InputStream): InputStream {
+        val buf = BufferedInputStream(raw, 1 shl 16)
+        buf.mark(6)
+        val head = ByteArray(6)
+        var n = 0
+        while (n < head.size) { val k = buf.read(head, n, head.size - n); if (k < 0) break; n += k }
+        buf.reset()
+        return try {
+            when {
+                n >= 6 && head[0] == 0xfd.toByte() && head[1] == 0x37.toByte() && head[2] == 0x7a.toByte() && head[3] == 0x58.toByte() && head[4] == 0x5a.toByte() && head[5] == 0x00.toByte() -> org.tukaani.xz.XZInputStream(buf)
+                n >= 2 && head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte() -> java.util.zip.GZIPInputStream(buf, 1 shl 16)
+                else -> buf
+            }
+        } catch (e: Throwable) { try { buf.close() } catch (_: IOException) {}; throw e }
+    }
     /** Goes through a tar archive (ustar): name, kind, mode, link and content of each entry. */
     private class Entry(val name: String, val kind: Char, val run: Boolean, val link: String, val size: Long)
     private fun walk(i: InputStream, each: (Entry, InputStream) -> Unit) { while (true) { val h = try { i.full(512) } catch (e: EOFException) { return }; if (h[0].toInt() == 0) return; fun s(o: Int, n: Int) = String(h, o, n).substringBefore('\u0000')

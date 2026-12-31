@@ -69,7 +69,7 @@ object Installer {
     fun wipe(f: File) { var bad: IOException? = null; if (!link(f) && f.isDirectory) { try { enter(f) } catch (e: ErrnoException) { }; f.listFiles()?.forEach { try { wipe(it) } catch (e: IOException) { bad = bad ?: e } } }; if (!f.delete() && (f.exists() || link(f))) throw bad ?: IOException("cannot delete ${f.name}") }
 
     /** What an interrupted creation or removal has left: folders that never became a device, or no longer are one. */
-    fun tidy(c: Context) { if (jobs.any { it.running }) return; LanDrop.tidy(c); val rest = c.filesDir.listFiles()?.filter { it.name.startsWith("part.") || it.name.startsWith("gone.") } ?: return; if (rest.isNotEmpty()) worker.execute { rest.forEach { try { wipe(it) } catch (e: IOException) { } } } }
+    fun tidy(c: Context) { if (jobs.any { it.running }) return; LanDrop.tidy(c); c.cacheDir.listFiles()?.filter { it.name.startsWith("msh-") && it.name.endsWith(".tar") }?.forEach { it.delete() }; val rest = c.filesDir.listFiles()?.filter { it.name.startsWith("part.") || it.name.startsWith("gone.") } ?: return; if (rest.isNotEmpty()) worker.execute { rest.forEach { try { wipe(it) } catch (e: IOException) { } } } }
 
     /**
      * A new container out of an update package. The package is read once from front to back, from the server or the file, and never stored: each image lies on the phone only until its files are taken out,
@@ -137,7 +137,7 @@ object Installer {
                 }
             }
             main.post { speed = 0; left = null }; at(2 + baseStep); while (now?.isDone == false) { on(null, what); Thread.sleep(300) }; rest(); hands.shutdown(); if (!File(part, "recovery/bin/updater").exists()) log("no recovery program")
-            at(3 + baseStep); val k = pack.offer?.kind ?: Firmware.kind(root); val mine = { java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered()) }; Firmware.adjust(part, k, mine); mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) }
+            at(3 + baseStep); val k = pack.offer?.kind ?: Firmware.kind(root); withArchive(c) { mine -> Firmware.adjust(part, k, mine); mine().use { Firmware.lay(it, "recovery", File(part, "recovery")) } }
             at(4 + baseStep); Chip.provision(File(root, "dev/msh_tee"))
             at(5 + baseStep); val conf = Fleet.adopt("", k, name); conf[Fleet.VERSION] = pack.offerVersion; conf[Settings.APPS] = apps.joinToString(","); conf[Fleet.MODEL] = pack.offer?.name ?: pack.model.substringBefore(';'); val r = born(c, k, if (usedLocal) "file" else "net"); r[Record.VERSION] = conf[Fleet.VERSION]; r[Record.MODEL] = conf[Fleet.MODEL]; r[Record.PACKAGE] = pack.version; r[Record.CODES] = pack.model; r[Record.SOURCE] = pack.exactOffer?.id ?: from.name; r[Record.SIZE] = "${pack.size}"; Record.write(part, r); val to = Store.folder(c, id); if (!part.renameTo(to)) throw IOException("$to"); Store.write(Store.confFile(c, id), conf.toString())
         }
@@ -360,7 +360,20 @@ object Installer {
     }
     // ---- what a container is made of, and bringing it up to date (shared/.../Upgrade.kt) ----
     fun version(c: Context): String { val p = c.packageManager.getPackageInfo(c.packageName, 0); return "${p.versionName} (${p.longVersionCode})" }
-    private fun archive(c: Context) = java.util.zip.GZIPInputStream(c.assets.open("msh.bin").buffered(1 shl 16), 1 shl 16)
+    private fun archive(c: Context) = Firmware.openArchive(c.assets.open("msh.bin"))
+    /** Decompresses msh.bin once into a temporary tar in cacheDir so multi-pass overlay/upgrade avoids repeated XZ decoding; falls back to streaming if free space is tight. */
+    private fun <T> withArchive(c: Context, work: (() -> java.io.InputStream) -> T): T {
+        val tmp = if (StatFs(c.cacheDir.path).availableBytes > 320L shl 20) try {
+            File.createTempFile("msh-", ".tar", c.cacheDir).also { f ->
+                try { archive(c).use { i -> f.outputStream().buffered(1 shl 16).use { i.copyTo(it) } } }
+                catch (e: Throwable) { f.delete(); throw e }
+            }
+        } catch (e: IOException) { android.util.Log.w("msh", "archive cache", e); null } else null
+        return try {
+            val open: () -> java.io.InputStream = if (tmp != null) { { tmp.inputStream().buffered(1 shl 16) } } else { { archive(c) } }
+            work(open)
+        } finally { tmp?.delete() }
+    }
     @Volatile private var hash: String? = null
     /** The name of the files this app lays into containers. */
     fun parts(c: Context): String = hash ?: java.security.MessageDigest.getInstance("SHA-256").let { m -> c.assets.open("msh.bin").use { i -> val b = ByteArray(1 shl 16); while (true) { val k = i.read(b); if (k < 0) break; m.update(b, 0, k) } }; m.digest().take(8).joinToString("") { "%02x".format(it) } }.also { hash = it }
@@ -373,15 +386,19 @@ object Installer {
         fun see(name: String, part: Upgrade.Part, done: Int, of: Int, whole: Float) }
     /** What went wrong, in words, out of what the system said (Record.FAILED keeps that). */
     fun cause(m: String, say: Say) = when { "ENOSPC" in m || "No space" in m -> say(R.string.android_has_too_little_free)
-        "ENOENT" in m || "NoSuchFile" in m -> say(R.string.a_file_the_container_needs); "cut off" in m || "ZipException" in m || "gzip" in m -> say(R.string.the_files_droidmony_brings_cannot); else -> say(R.string.an_error_came_up_during) }
+        "ENOENT" in m || "NoSuchFile" in m -> say(R.string.a_file_the_container_needs); "cut off" in m || "ZipException" in m || "gzip" in m || "XZ" in m || "corrupt" in m.lowercase() -> say(R.string.the_files_droidmony_brings_cannot); else -> say(R.string.an_error_came_up_during) }
     fun plain(c: Context, m: String) = m.replace(c.filesDir.path + "/", "")
     /** Before HarmonyOS starts: the container becomes what this app expects, first the one it is built on; and HarmonyOS learns whose apps it takes. Gives what is to be told if it must not start; NOT_NOW if the user has called the upgrade off: then nothing has been touched. */
     @JvmField val NOT_NOW = Refusal("", "", null, null, false)
     @JvmStatic fun before(c: Context, id: String, conf: Settings, eye: Eye): Refusal? { val say = Store.say(c); val app = version(c)
         try { val all = listOfNotNull(conf[Settings.BASE].ifEmpty { null }, id).filter { Upgrade.due(Record.read(Store.folder(c, it)), parts(c)) }
-            if (all.isNotEmpty() && !eye.may(Store.conf(c, id)[Settings.NAME].ifEmpty { id })) return NOT_NOW
-            all.forEachIndexed { k, x -> val dir = Store.folder(c, x); val name = Store.conf(c, x)[Settings.NAME].ifEmpty { x }; if (free(c) < 200L shl 20) throw IOException("No space left")
-                Upgrade.run(Upgrade.Box(dir, conf[Settings.KIND], Store.confFile(c, x)), File(c.filesDir, "devices/$x.backup"), app, parts(c), System.currentTimeMillis(), ear = { p, n, of -> eye.see(name, p, n, of, (k + p.whole(n, of)) / all.size) }) { archive(c) }; android.util.Log.i("msh", "$x upgraded") }
+            if (all.isNotEmpty()) {
+                if (!eye.may(Store.conf(c, id)[Settings.NAME].ifEmpty { id })) return NOT_NOW
+                withArchive(c) { mine ->
+                    all.forEachIndexed { k, x -> val dir = Store.folder(c, x); val name = Store.conf(c, x)[Settings.NAME].ifEmpty { x }; if (free(c) < 200L shl 20) throw IOException("No space left")
+                        Upgrade.run(Upgrade.Box(dir, conf[Settings.KIND], Store.confFile(c, x)), File(c.filesDir, "devices/$x.backup"), app, parts(c), System.currentTimeMillis(), ear = { p, n, of -> eye.see(name, p, n, of, (k + p.whole(n, of)) / all.size) }, mine = mine); android.util.Log.i("msh", "$x upgraded") }
+                }
+            }
         } catch (e: Upgrade.Newer) { val a = e.app.substringBefore(' '); val b = app.substringBefore(' ')
             return Refusal(say(R.string.droidmony_needs_an_update), say(R.string.this_container_was_used_with, a, b), null, null, false)
         } catch (e: Exception) { android.util.Log.w("msh", "upgrade", e); val m = e.message ?: "$e"
