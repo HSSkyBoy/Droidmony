@@ -12,7 +12,7 @@ import java.util.*;
 /** Starts HarmonyOS' init in the runtime (libmsh.so, an ordinary program in the app's library folder) and shows its screen (libscreen.so). */
 public class Main extends Activity implements SurfaceHolder.Callback, View.OnTouchListener {
   static { System.loadLibrary("screen"); System.loadLibrary("cam"); }
-  static native int listen(long magic); static native void screen(int which, int w, int h, int hz, int dpi); static native void surface(int which, Object surface, int w, int h, int hz, int dpi, int panelW, int panelH, int rotation); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees, boolean tablet); static native boolean filming(); static native long hold(boolean asleep); static native long layer(long held, int i, int[] to); static native boolean drop(long held); static native long shown(); static native void shot(long held, int[] to, int w, int h); static native long pulse(); static native void unseen(boolean on); static native int vibNext(int[] out, int cap); static native void senCatalog(int[] types, float[] ranges, float[] res, float[] powers, int[] minUs, int[] maxUs, int count); static native int senNext(int[] out); static native void senFold(long ts, int hall, float angle); static native void senEvent(int type, long ts, int acc, float v0, float v1, float v2, float v3, int count); static native int wifiNext(byte[] out, int cap); static native void wifiDone(int id, int res); static native int gpsNext(int[] out); static native void gpsFix(int flags, int sats, double lat, double lon, double alt, float speed, float bearing, float hacc, float vacc, float sacc, float bacc, long timeMs, long bootNs);
+  static native int listen(long magic); static native void screen(int which, int w, int h, int hz, int dpi); static native void surface(int which, Object surface, int w, int h, int hz, int dpi, int panelW, int panelH, int rotation); static native long frames(); static native int asleep(); static native int brightness(); static native void cameras(String look); static native void forget(); static native void lies(int degrees, boolean tablet); static native boolean filming(); static native long hold(boolean asleep); static native long layer(long held, int i, int[] to); static native boolean drop(long held); static native long shown(); static native void shot(long held, int[] to, int w, int h); static native long pulse(); static native void unseen(boolean on); static native void quiet(boolean on); static native int vibNext(int[] out, int cap); static native void senCatalog(int[] types, float[] ranges, float[] res, float[] powers, int[] minUs, int[] maxUs, int count); static native int senNext(int[] out); static native void senFold(long ts, int hall, float angle); static native void senEvent(int type, long ts, int acc, float v0, float v1, float v2, float v3, int count); static native int wifiNext(byte[] out, int cap); static native void wifiDone(int id, int res); static native int gpsNext(int[] out); static native void gpsFix(int flags, int sats, double lat, double lon, double alt, float speed, float bearing, float hacc, float vacc, float sacc, float bacc, long timeMs, long bootNs);
   static android.content.Context appCtx;
   static int torch(int cam, float level) {
     try {
@@ -114,7 +114,10 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     ;
     setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC); Window w = getWindow(); if (conf.on("screen.awake")) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); WindowManager.LayoutParams p = w.getAttributes(); p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS; p.preferredRefreshRate = 120; w.setAttributes(p); w.setDecorFitsSystemWindows(false);
     WindowInsetsController c = w.getInsetsController(); if (c != null) { c.hide(WindowInsets.Type.systemBars()); c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); }
-    base = new File(getFilesDir(), id); root = new File(base, "root"); new File(base, "run").mkdirs(); watch(); Running.begin(this, id); registerReceiver(zones, new android.content.IntentFilter(android.content.Intent.ACTION_TIMEZONE_CHANGED)); battery(registerReceiver(power, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))); rt = getApplicationInfo().nativeLibraryDir + "/libmsh.so";
+    base = new File(getFilesDir(), id); root = new File(base, "root"); new File(base, "run").mkdirs(); watch(); quiet(false); bgBlocked = false; bgQuiet = false; Running.begin(this, id);
+    android.content.IntentFilter appFilter = new android.content.IntentFilter(Running.ACTION_APP);
+    if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(appState, appFilter, android.content.Context.RECEIVER_NOT_EXPORTED); else registerReceiver(appState, appFilter);
+    registerReceiver(zones, new android.content.IntentFilter(android.content.Intent.ACTION_TIMEZONE_CHANGED)); battery(registerReceiver(power, new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))); rt = getApplicationInfo().nativeLibraryDir + "/libmsh.so";
     if (!pc) {
       // The phone panel stays upright even if Android starts in landscape.
       android.graphics.Rect bounds = getWindowManager().getMaximumWindowMetrics().getBounds();
@@ -237,15 +240,66 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       lie(); if ((!pc || pad) && panel.getRotation() != rotation()) view.postOnAnimation(() -> view.post(() -> again(view))); // Give surfaceChanged first chance to supply the new size.
     }
   };
+  static volatile boolean homeSeen, bgBlocked, bgQuiet;
+  static boolean bgBlocked() { return bgBlocked; }
+  final Runnable bgApply = this::applyBackground;
+  final android.content.BroadcastReceiver appState = new android.content.BroadcastReceiver() {
+    public void onReceive(android.content.Context c, android.content.Intent i) {
+      if (i.hasExtra("home")) homeSeen = i.getBooleanExtra("home", false);
+      syncBackground();
+    }
+  };
+  boolean appInFront() {
+    if (seen) return true;
+    if (!homeSeen) return false;
+    android.app.ActivityManager am = getSystemService(android.app.ActivityManager.class);
+    if (am == null) return false;
+    String homeProc = getPackageName() + ":home";
+    List<android.app.ActivityManager.RunningAppProcessInfo> list = am.getRunningAppProcesses();
+    if (list != null) for (android.app.ActivityManager.RunningAppProcessInfo p : list) {
+      if (homeProc.equals(p.processName) && p.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return true;
+    }
+    homeSeen = false;
+    return false;
+  }
+  void syncBackground() {
+    h.removeCallbacks(bgApply);
+    if (seen || homeSeen) h.post(bgApply);
+    else h.postDelayed(bgApply, 250L);
+  }
+  void applyBackground() {
+    if (isFinishing() || isDestroyed()) return;
+    droidmony.Settings appConf = Store.INSTANCE.app(this);
+    boolean inBg = !appInFront();
+    boolean wantQuiet = inBg && !appConf.getBgAudio();
+    boolean wantStopBg = inBg && !appConf.getBgRun();
+    if (wantQuiet != bgQuiet) {
+      bgQuiet = wantQuiet;
+      quiet(wantQuiet);
+      if (wantQuiet && vibDev != null) try { vibDev.cancel(); } catch (RuntimeException ignored) { }
+    }
+    if (wantStopBg != bgBlocked) {
+      bgBlocked = wantStopBg;
+      if (wantStopBg) {
+        Running.end(this);
+        gpsWindow(false);
+        unseen(false);
+      } else {
+        if (!refused) Running.begin(this, id);
+        gpsWindow(true);
+        nudge();
+      }
+    }
+  }
   protected void onStart() { super.onStart(); way(); follow(); sky(); pip(); getContentResolver().registerContentObserver(android.provider.Settings.System.getUriFor("screen_brightness"), false, sky); synchronized (turnOf) { now = this; seen = true; }
     getSystemService(DisplayManager.class).registerDisplayListener(displays, h);
-    if (orientation != null && orientation.canDetectOrientation()) orientation.enable(); shaking(!senDark); senWindow(true); nudge();
+    if (orientation != null && orientation.canDetectOrientation()) orientation.enable(); shaking(!senDark); senWindow(true); syncBackground(); nudge();
   }
   protected void onStop() {
     getContentResolver().unregisterContentObserver(sky);
     if (orientation != null) orientation.disable(); shaking(false);
     getSystemService(DisplayManager.class).unregisterDisplayListener(displays);
-    super.onStop(); boolean current; synchronized (turnOf) { seen = false; current = now == this; } if (current) senWindow(false);
+    super.onStop(); boolean current; synchronized (turnOf) { seen = false; current = now == this; } if (current) { senWindow(false); syncBackground(); }
   }
   static boolean inFront() { synchronized (turnOf) { return seen; } }
   static boolean mini(Surface s) { synchronized (turnOf) { if (s == null) { if (whose == 2) { if (now != null && asleep() == 0) now.keep(false); surface(which(), null, 0, 0, 0, 0, 0, 0, 0); whose = 0; } return false; } if (seen || whose == 1 || panelW == 0 || now == null || now.rec != null && now.rec.official) return false; surface(which(), s, upW(), upH(), 30, dots, panelW, panelH, mount()); whose = 2; return true; } }
@@ -460,11 +514,11 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       boolean off = asleep() != 0 && frames() > 0; dark = off ? dark + 1 : 0; boolean z = dark > 4 && !inPip; /* not while it switches off */
       if (z != sleeping) { sleeping = z; senSleep(z); h.post(() -> { if (inFront()) shaking(!z); }); }
       if (net != null) { if (!z || k % 2 == 0) net.traffic(); if (k % (z ? 16 : 8) == 0) net.radio(); }
-      Journal.trim(base); if (drawn && !logged && conf.on("log.all")) { logged = true; run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog"); } if (pad) { boolean up = drawn && monitor.getDone(), on = up && !shut(); if (on != free || !up && pose != 1) h.post(() -> turns(on, up)); } else if (drawn && !z && lying() && !shut()) h.post(this::rise); if (drawn && !z) Inside.follow(this, id, monitor.getDone());
+      Journal.trim(base); if (drawn && !logged && conf.on("log.all")) { logged = true; run(new File(base, "run/hilog.log"), rt, root.getPath(), "/system/bin/hilog", "hilog"); } if (pad) { boolean up = drawn && monitor.getDone(), on = up && !shut(); if (on != free || !up && pose != 1) h.post(() -> turns(on, up)); } else if (drawn && !z && lying() && !shut()) h.post(this::rise); if (drawn && !z && !bgBlocked) Inside.follow(this, id, monitor.getDone());
       boolean enough = frames() == 0 || drawn && few == 0 && k % 2 != 0 || alive(8);
       h.post(() -> wake.show(z, name(), java.util.TimeZone.getTimeZone(zoneName()))); few = !enough ? few + 1 : 0; if (few == 8) return false;
       boolean waking = z && SystemClock.elapsedRealtime() < wakeUntil;
-      int nap = !drawn ? 50 : few > 0 || dark > 0 && !z ? 700 : z ? (waking ? 250 : 2800) : 1400;
+      int nap = !drawn ? 50 : bgBlocked ? 4000 : few > 0 || dark > 0 && !z ? 700 : z ? (waking ? 250 : 2800) : 1400;
       for (int i = 0; i < (drawn ? 1 : 14) && (drawn || frames() == 0) && !menu; i++) { synchronized (napLock) { if (!nudged) napLock.wait(nap); nudged = false; } } } return false; }
   /** Whether at least `need` programs inside HarmonyOS still run; stops reading /proc as soon as that many have answered. */
   static boolean alive(int need) { byte[] b = new byte[5]; String[] ps = new File("/proc").list(); if (ps != null) for (String p : ps) if (!p.isEmpty() && Character.isDigit(p.charAt(0))) try (FileInputStream f = new FileInputStream("/proc/" + p + "/cmdline")) { if (f.read(b) == 5 && b[0] == 'm' && b[1] == 's' && b[2] == 'h' && b[3] == 0 && --need == 0) return true; } catch (IOException e) { } return false; }
@@ -490,6 +544,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
         Vibrator v = vibDev;
         if (v == null || !v.hasVibrator()) continue;
         int op = b[0], dur = b[1], amp = b[2], fx = b[3], cnt = b[4];
+        if (op != 0 && bgQuiet) continue;
         boolean ampOk = v.hasAmplitudeControl();
         try {
           if (op == 0) {
@@ -667,6 +722,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
   static final ArrayList<android.location.LocationListener> gpsListeners = new ArrayList<>();
   static android.os.CancellationSignal gpsCancel;
   static volatile boolean gpsActive;
+  static volatile boolean gpsAllowed = true, gpsWant;
   static volatile long gpsIntervalMs = 1000L;
   static volatile long gpsLastGpsMs;
   static volatile long gpsLastEmitMs;
@@ -730,7 +786,7 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     gpsLastRealMs = now;
     gpsSend(loc, false);
   }
-  static void gpsStopAll() {
+  static void gpsStopListeners() {
     android.location.LocationManager lm = gpsMgr;
     synchronized (gpsLock) {
       boolean was = gpsActive;
@@ -744,6 +800,24 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
       if (was) android.util.Log.i("msh", "gps stop");
     }
   }
+  static void gpsStopAll() {
+    synchronized (gpsLock) { gpsWant = false; }
+    gpsStopListeners();
+  }
+  static void gpsWindow(boolean allowed) {
+    Handler gh;
+    int iv;
+    boolean restart;
+    synchronized (gpsLock) {
+      if (gpsAllowed == allowed) return;
+      gpsAllowed = allowed;
+      gh = gpsHandler;
+      iv = (int) gpsIntervalMs;
+      restart = allowed && gpsWant && !gpsActive;
+    }
+    if (!allowed) gpsStopListeners();
+    else if (restart && gh != null) gh.post(() -> gpsStart(iv));
+  }
   static void gpsStart(int intervalMs) {
     android.content.Context ctx = appCtx;
     android.location.LocationManager lm = gpsMgr;
@@ -752,7 +826,12 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     boolean coarse = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED;
     if (!fine && !coarse) { android.util.Log.w("msh", "gps start: no location permission"); return; }
     long iv = Math.max(500L, Math.min(30_000L, intervalMs > 0 ? intervalMs : 1000L));
-    gpsStopAll();
+    synchronized (gpsLock) {
+      gpsWant = true;
+      gpsIntervalMs = iv;
+      if (!gpsAllowed) return;
+    }
+    gpsStopListeners();
     List<String> all;
     try { all = lm.getAllProviders(); } catch (RuntimeException e) { return; }
     String[] want = fine
@@ -859,5 +938,5 @@ public class Main extends Activity implements SurfaceHolder.Callback, View.OnTou
     t.setDaemon(true);
     t.start();
   }
-  protected void onDestroy() { super.onDestroy(); if (isFinishing()) { senStopAll(); gpsStopAll(); if (net != null) net.close(); ShizukuBridge.unbind(); if (senThread != null) { senThread.quitSafely(); senThread = null; } if (gpsThread != null) { gpsThread.quitSafely(); gpsThread = null; } if (vibDev != null) try { vibDev.cancel(); } catch (RuntimeException e) { } if (monitor != null) monitor.end(); Running.end(this); Notices.end(this); synchronized (Main.class) { turn++; } if (init != null) init.destroyForcibly(); if (helper != null) helper.destroyForcibly(); left(true); android.os.Process.killProcess(android.os.Process.myPid()); } }
+  protected void onDestroy() { super.onDestroy(); if (isFinishing()) { h.removeCallbacks(bgApply); try { unregisterReceiver(appState); } catch (IllegalArgumentException ignored) { } quiet(false); senStopAll(); gpsStopAll(); if (net != null) net.close(); ShizukuBridge.unbind(); if (senThread != null) { senThread.quitSafely(); senThread = null; } if (gpsThread != null) { gpsThread.quitSafely(); gpsThread = null; } if (vibDev != null) try { vibDev.cancel(); } catch (RuntimeException e) { } if (monitor != null) monitor.end(); Running.end(this); Notices.end(this); synchronized (Main.class) { turn++; } if (init != null) init.destroyForcibly(); if (helper != null) helper.destroyForcibly(); left(true); android.os.Process.killProcess(android.os.Process.myPid()); } }
 }

@@ -605,6 +605,12 @@
     <string name="n_3_fingers">三指</string>
     <string name="button">按钮</string>
     <string name="both">两者</string>
+    <string name="background">后台</string>
+    <string name="background_note">仅作用于Droidmony应用本身。画中画窗口视为前台显示。</string>
+    <string name="background_running">允许后台运行</string>
+    <string name="background_running_note">切换到其他应用时保持前台服务运行，避免被系统暂停或结束</string>
+    <string name="background_audio">允许后台播放</string>
+    <string name="background_audio_note">应用退到后台时继续播放HarmonyOS声音</string>
     <string name="androids_permissions">Android权限</string>
     <string name="location_is_only_for_the">位置权限仅用于获取Wi-Fi名称。按照Android的规定，没有此权限就无法获取。</string>
     <string name="limited_harmonyos_can_stop_with">有限制。关闭屏幕后，HarmonyOS可能会停止</string>

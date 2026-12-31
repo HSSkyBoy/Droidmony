@@ -603,6 +603,12 @@
     <string name="n_3_fingers">三指</string>
     <string name="button">按鈕</string>
     <string name="both">兩者</string>
+    <string name="background">背景</string>
+    <string name="background_note">僅套用於 Droidmony 應用程式本身。子母畫面視窗視為前景顯示。</string>
+    <string name="background_running">允許背景執行</string>
+    <string name="background_running_note">切換至其他應用程式時保持前景服務執行，避免遭系統暫停或結束</string>
+    <string name="background_audio">允許背景播放</string>
+    <string name="background_audio_note">應用程式退至背景時繼續播放 HarmonyOS 聲音</string>
     <string name="androids_permissions">Android 權限</string>
     <string name="location_is_only_for_the">位置權限僅用於取得 Wi-Fi 名稱。依照 Android 的規定，沒有此權限就無法取得。</string>
     <string name="limited_harmonyos_can_stop_with">受到限制。關閉螢幕後，HarmonyOS 可能會停止</string>

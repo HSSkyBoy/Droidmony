@@ -78,6 +78,18 @@ class Tests {
     }
 
     @Test fun settingsKeepWhatTheyDoNotKnow() { val s = Settings("a=1\nstart.auto=1\n#x=2\nb = c=d \n"); assertEquals("c=d", s["b"]); assertTrue(s.on(Settings.AUTOSTART)); s[Settings.AUTOSTART] = "0"; assertEquals("a=1\nb=c=d\n", s.toString()); s["a"] = "x\ny"; assertEquals("xy", s["a"]) }
+    @Test fun backgroundSettings() {
+        val d = Settings()
+        assertTrue(d.bgRun); assertTrue(d.bgAudio)
+        val noAudio = Settings("background.audio=0\n")
+        assertTrue(noAudio.bgRun); assertFalse(noAudio.bgAudio)
+        val noRun = Settings("background.run=0\nbackground.audio=1\n")
+        assertFalse(noRun.bgRun); assertFalse(noRun.bgAudio)
+        assertEquals("background.run=0\n", noRun.toString())
+        val s = Settings()
+        s[Settings.BG_RUN] = "1"; s[Settings.BG_AUDIO] = "1"
+        assertEquals("", s.toString())
+    }
     private val notes = "## English\n\nA line.\n\n### Before updating\n- Switch `it` off\n\n### New\n- **One** and [two](https://x)\n- Three\n\n### Container system\n- Mesa\n\n## 日本語\n\n### 新機能\n- 一つ\n- 二つ\n### なぞ\n- x\n### コンテナのシステム\n- メサ\n"
     @Test fun notes() { val e = Notes.read(notes, "en"); assertEquals("A line.", e.intro); assertEquals(listOf(Notes.Kind.BEFORE, Notes.Kind.NEW, Notes.Kind.SYSTEM), e.parts.map { it.first }); assertEquals(listOf("One and two", "Three"), e[Notes.Kind.NEW]); assertEquals(listOf("Switch it off"), e[Notes.Kind.BEFORE])
         val j = Notes.read(notes.replace("\n", "\r\n"), "ja"); assertEquals("", j.intro); assertEquals(listOf("メサ"), j[Notes.Kind.SYSTEM]); assertEquals(listOf("一つ", "二つ"), j[Notes.Kind.NEW]); assertEquals("A line.", Notes.read(notes, "fr").intro)

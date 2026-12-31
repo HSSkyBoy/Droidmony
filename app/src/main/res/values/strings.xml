@@ -659,6 +659,12 @@
     <string name="n_3_fingers">3 fingers</string>
     <string name="button">Button</string>
     <string name="both">Both</string>
+    <string name="background">Background</string>
+    <string name="background_note">Applies to Droidmony itself. Picture-in-picture counts as on screen.</string>
+    <string name="background_running">Run in background</string>
+    <string name="background_running_note">Keep the foreground service active while another app is in front</string>
+    <string name="background_audio">Background playback</string>
+    <string name="background_audio_note">Keep playing HarmonyOS sound while Droidmony is in the background</string>
     <string name="androids_permissions">Android\'s permissions</string>
     <string name="location_is_only_for_the">Location is only for the name of the Wi-Fi network: Android tells it to no app without.</string>
     <string name="limited_harmonyos_can_stop_with">Limited: HarmonyOS can stop with the screen off</string>
