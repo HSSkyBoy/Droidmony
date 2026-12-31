@@ -36,8 +36,15 @@ static int tr(const char*g,Path&o,bool wr=false){ o.p=g; if(!g||g[0]!='/')return
   while(g[0]=='/'&&g[1]=='/')g++; char nb[560]; if(ns&&!((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))){ if(int e=ns_path(g,nb,560))return e; g=nb; }
   char gb[560]; if(have_gm()&&g_map(&A->gm,g,gb,560))g=gb;
   bool real=false; if(pre(g,"/proc")&&(!g[5]||g[5]=='/'))real=true; else if(pre(g,"/dev/")){ for(int i=0;realdev[i];i++)if(eq(g+5,realdev[i]))real=true; if(pre(g+5,"hvgr")||pre(g+5,"dma_heap/")||(pre(g+5,"pts")&&(!g[8]||g[8]=='/')))real=true; } else if(pre(g,"/sys/devices/system/cpu"))real=true; else if((pre(g,root)&&(!g[rootlen]||g[rootlen]=='/'))||(kl>0&&pre(g,kroot)&&(!g[kl]||g[kl]=='/')))real=true; // an answer of the kernel given back to it
-  if(real&&pre(g,"/dev/dma_heap/")){ const char*alt=0; const char*h=g+14; if(eq(h,"system_heap")||eq(h,"tiny_heap")||eq(h,"cpa_heap")||eq(h,"system_heap2"))alt="/dev/dma_heap/system"; else if(eq(h,"system_uncached_heap")||eq(h,"system_uncached"))alt="/dev/dma_heap/system-uncached";
-    if(alt&&sc(N_faccessat,-100,(u64)g,0)==-ENOENT){ if(!sc(N_faccessat,-100,(u64)alt,0))g=alt; else if(eq(alt+14,"system-uncached")&&!sc(N_faccessat,-100,(u64)"/dev/dma_heap/system",0))g="/dev/dma_heap/system"; } }
+  if(real&&pre(g,"/dev/dma_heap/")){ const char*h=g+14;
+    const bool unc=eq(h,"system_uncached_heap")||eq(h,"system_uncached")||eq(h,"system-uncached");
+    const bool sys=unc||eq(h,"system")||eq(h,"system_heap")||eq(h,"tiny_heap")||eq(h,"cpa_heap")||eq(h,"system_heap2");
+    if(sys&&sc(N_faccessat,-100,(u64)g,0)==-ENOENT){
+      if(unc&&!sc(N_faccessat,-100,(u64)"/dev/dma_heap/system-uncached",0))g="/dev/dma_heap/system-uncached";
+      else if(!sc(N_faccessat,-100,(u64)"/dev/dma_heap/system",0))g="/dev/dma_heap/system";
+      else if(!sc(N_faccessat,-100,(u64)"/dev/ion",0))g="/dev/ion";
+    }
+  }
   if(real&&g[1]=='p'&&g[5]=='/'){ if(g[6]=='1'&&(g[7]=='/'||!g[7])&&arena_have()&&A->init_pid){ memcpy(o.b,"/proc/",6); char*w=num(o.b+6,A->init_pid); if(strlen(g)>400)return -ENAMETOOLONG; memcpy(w,g+7,strlen(g+7)+1); o.p=o.b; return 0; }
     if(g[6]&&!digit(g[6])&&!pre(g+6,"self")&&!pre(g+6,"thread-self")){ if(strlen(g)+rootlen+8>560)return -ENAMETOOLONG; memcpy(o.b,root,rootlen); memcpy(o.b+rootlen,"/.fake",6); memcpy(o.b+rootlen+6,g,strlen(g)+1); if(wr||!sc(N_faccessat,-100,(u64)o.b,0)){ o.p=o.b; return 0; } } }   // our own version of a file of /proc, if there is one; nothing is ever written to the real ones. "/proc/" itself is the real folder: Chromium looks for self/task in it
   int l=strlen(g),r=real?0:rootlen; if(l+r+1>560)return -ENAMETOOLONG; memcpy(o.b,root,r); memcpy(o.b+r,g,l+1); o.p=o.b; return 0; }
@@ -77,7 +84,7 @@ static i64 sun(u64 ad,u64&len,Sun&o,char*path){ path[0]=0; const Sun*s=(const Su
 static i64 with_sun(long nr,u64*x,int ai,int li){ Sun o; char g[110]; u64 len=x[li]; i64 a=sun(x[ai],len,o,g); u64 y[6]; for(int i=0;i<6;i++)y[i]=x[i]; y[ai]=a; y[li]=len; if(nr==200&&g[0]){ Path p; if(int e=tr(g,p))return e; i64 f=sc(N_openat,-100,(u64)p.p,0101|0200|02000000,0666); if(f==-EEXIST)return -98; if(f<0)return f; sc(N_close,f); } i64 r=sc(nr,y[0],y[1],y[2],y[3],y[4],y[5]); return r; }
 static void unsun(u64 ad,u32*l){ Sun*s=(Sun*)ad; if(!ad||*l<11||s->fam!=1||s->p[0]||s->p[1]!='m'||s->p[10]!='/')return; int n=(int)*l-12; for(int i=0;i<n;i++){ s->p[i]=s->p[i+10]; asm volatile(""); } s->p[n]=0; *l=n+3; }
 bool net_socket(u64*x,i64&r),net_send(u64*x,i64&r),net_sendmsg(u64*x,i64&r),net_bind(u64*x,bool conn,i64&r),net_opt(u64*x,i64&r),net_ioctl(u32 cmd,u64 arg,i64&r); i64 net_bpf(int cmd,u32*a,u64 size); void net_name(u64 a,u32*l,bool self);
-void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); bool dev_yes(u64 fd); bool dev_hvgr(u64 fd);
+void arena_exec(); i64 dev_open(const char*g,int flags); bool dev_ioctl(u64 fd,u32 cmd,u64 arg,i64&r); bool dev_yes(u64 fd); bool dev_hvgr(u64 fd); void dev_ion_mark(u64 fd,bool uncached);
 static bool hvgr_seen;
 static bool has(const char*s,const char*k){ for(;*s;s++){ const char*a=s,*b=k; while(*b&&*a==*b)a++,b++; if(!*b)return true; } return false; }
 static bool rs_trace(const char*g){ static int is_rs; if(!is_rs)is_rs=(prog&&eq(prog,"/system/bin/render_service"))?1:-1; if(is_rs<0||!g)return false;
@@ -139,20 +146,51 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
   case 7: case 10: return x[1]&&pre((const char*)x[1],"security.")?label(nr,x[0],x):sc(nr,x[0],x[1],x[2],x[3],x[4]);
   case 17:{ i64 r=sc(17,x[0],x[1]); if(r<=0)return r; r=back((char*)x[0],r-1); ((char*)x[0])[r]=0; return r+1; }
   case 29:{ i64 r; if(net_ioctl((u32)x[1],x[2],r))return r; if(dev_ioctl(x[0],(u32)x[1],x[2],r))return r;
-    u32 sq[3]={}; const bool softq=(u32)x[1]==0xc0105102u&&x[2]>=4096&&__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)&&dev_hvgr(x[0]);
+    const u32 cmd=(u32)x[1];
+    const bool hvgr_on=__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE);
+    u32 sq[3]={}; const bool softq=cmd==0xc0105102u&&x[2]>=4096&&hvgr_on&&dev_hvgr(x[0]);
     if(softq)memcpy(sq,(const void*)x[2],12);
+    // HarmonyOS 7 UMD sends 64-byte HVGR_IOCTL_ALLOC_MEM (0xc0405300), while EMUI 15 / HarmonyOS 4.x/6.0 KMD expects 48 bytes (0xc0305300).
+    static u32 hvgr_alloc48;
+    if(cmd==0xc0405300u&&x[2]>=4096&&hvgr_on&&dev_hvgr(x[0])){
+      u64 in[8]; memcpy(in,(const void*)x[2],64);
+      r=__atomic_load_n(&hvgr_alloc48,__ATOMIC_ACQUIRE)?-EINVAL:sc(29,x[0],x[1],x[2]);
+      if(r==-EINVAL){
+        u64 a48[6]; memcpy(a48,in,48);
+        i64 r2=sc(29,x[0],0xc0305300u,(u64)a48);
+        if(!r2){
+          __atomic_store_n(&hvgr_alloc48,1,__ATOMIC_RELEASE);
+          memcpy((void*)x[2],a48,48); memset((u8*)x[2]+48,0,16);
+        }
+        static u32 n64,n64e;
+        bool log=__atomic_fetch_add(&n64,1,__ATOMIC_RELAXED)<12||(r2<0&&__atomic_fetch_add(&n64e,1,__ATOMIC_RELAXED)<12);
+        if(log)say("msh: hvgr alloc64->48 pid=%d in=%x,%x,%x,%x,%x,%x,%x,%x = %d out=%x,%x,%x\n",
+                   (u64)sc(N_getpid),in[0],in[1],in[2],in[3],in[4],in[5],in[6],in[7],r2,a48[0],a48[1],a48[2]);
+        return r2;
+      }
+      return r;
+    }
     r=sc(29,x[0],x[1],x[2]);
     if(softq){ static u32 nq; if(__atomic_fetch_add(&nq,1,__ATOMIC_RELAXED)<16)say("msh: hvgr softq prog=%s pid=%d dir=%d entry_size=%d nums=%d = %d\n",prog?prog:"?",(u64)sc(N_getpid),(u64)sq[0],(u64)sq[1],(u64)sq[2],r); }
-    if(__atomic_load_n(&hvgr_seen,__ATOMIC_ACQUIRE)){ static u32 na,ne; u32 cmd=(u32)x[1]; bool err=r<0&&r!=-EAGAIN&&r!=-EINTR;
-      // Optional HarmonyOS 6 (CONFIG_LIBLINUX / 2D MCU / GPU info) DM ioctls absent on 4.x/EMUI 5.10 kernels.
-      bool opt=r==-EINVAL&&(cmd==0xc0205107u||cmd==0xc0045108u||cmd==0x40045109u||cmd==0xc080510au);
-      if((opt||__atomic_load_n(&na,__ATOMIC_RELAXED)<32||(err&&__atomic_load_n(&ne,__ATOMIC_RELAXED)<40))&&dev_hvgr(x[0])){
-        bool log=__atomic_fetch_add(&na,1,__ATOMIC_RELAXED)<32||(err&&__atomic_fetch_add(&ne,1,__ATOMIC_RELAXED)<40);
+    if(hvgr_on){ static u32 na,ne; bool err=r<0&&r!=-EAGAIN&&r!=-EINTR;
+      // Optional HarmonyOS 6/7 (CONFIG_LIBLINUX / 2D MCU / GPU info / DM 0x0c) ioctls absent on 4.x/EMUI 5.10 kernels.
+      bool opt=r==-EINVAL&&(cmd==0xc0205107u||cmd==0xc0045108u||cmd==0x40045109u||cmd==0xc080510au||cmd==0x4080510cu);
+      if((opt||__atomic_load_n(&na,__ATOMIC_RELAXED)<80||(err&&__atomic_load_n(&ne,__ATOMIC_RELAXED)<64))&&dev_hvgr(x[0])){
+        bool log=__atomic_fetch_add(&na,1,__ATOMIC_RELAXED)<80||(err&&__atomic_fetch_add(&ne,1,__ATOMIC_RELAXED)<64);
         if(opt){
+          u64 w[4]={}; if(cmd==0x4080510cu&&x[2]>=4096)kread(x[2],w,32);
           if(x[2]){ if(cmd==0xc0205107u)*(u32*)(x[2]+24)=0; else if(cmd==0xc0045108u)*(u32*)x[2]=0; else if(cmd==0xc080510au)memset((void*)x[2],0,128); }
-          if(log)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d (emu 0)\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r);
+          if(log){
+            if(cmd==0x4080510cu)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d (emu 0 w=%x,%x,%x,%x)\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r,w[0],w[1],w[2],w[3]);
+            else say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d (emu 0)\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r);
+          }
           return 0; }
-        if(log)say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r); } }
+        if(log){
+          u32 sz=(cmd>>16)&0x3fff; u64 w[4]={};
+          if(err&&(cmd>>30)&&x[2]>=4096&&sz>=8&&kread(x[2],w,sz<32?sz:32))
+            say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d w=%x,%x,%x,%x\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r,w[0],w[1],w[2],w[3]);
+          else say("msh: hvgr ioctl prog=%s pid=%d fd=%d cmd=%x = %d\n",prog?prog:"?",(u64)sc(N_getpid),x[0],(u64)cmd,r);
+        } } }
     return (r==-25||r==-13)&&dev_yes(x[0])?0:r; }
   case 27:{ P(1); return sc(27,x[0],(u64)p1.p,x[2]); }
   case 33:{ P(1); i64 r=sc(33,x[0],(u64)p1.p,x[2],x[3]); const u64 k=(x[2]>>12)&15; if((r!=-13&&r!=-1)||(k!=1&&k!=12))return r; i64 f=sc(N_openat,x[0],(u64)p1.p,0301|02000000,0600); if(f>=0)sc(N_close,f); return f<0?f:0; }
@@ -191,6 +229,7 @@ static i64 go(u64*x){ long nr=x[8]; if(i64 r;from_cwd(x,r))return r; switch(nr){
     if(r==-13&&(x[2]&3)&&g&&(eq(g,"/dev/ion")||pre(g,"/dev/dma_heap/"))){ r=sc(56,x[0],(u64)p1.p,x[2]&~3ul,x[3]); static u32 ni; if(__atomic_fetch_add(&ni,1,__ATOMIC_RELAXED)<20)say("msh: open %s (%s ro) prog=%s pid=%d = %d\n",g,p1.p,prog?prog:"?",(u64)sc(N_getpid),r); }
     else if(g&&(pre(g,"/dev/hvgr")||pre(g,"/dev/dma_heap")||eq(g,"/dev/ion"))){ if(r>=0&&pre(g,"/dev/hvgr"))__atomic_store_n(&hvgr_seen,true,__ATOMIC_RELEASE); static u32 nh; if(__atomic_fetch_add(&nh,1,__ATOMIC_RELAXED)<32)say("msh: open %s (%s) prog=%s pid=%d fl=%x = %d\n",g,p1.p,prog?prog:"?",(u64)sc(N_getpid),x[2],r); }
     else if(g&&rs_trace(g)){ static u32 nr; if(__atomic_fetch_add(&nr,1,__ATOMIC_RELAXED)<200)say("msh: rs open %s = %d\n",g,r); }
+    if(r>=0&&eq(p1.p,"/dev/ion")){ const bool unc=g&&pre(g,"/dev/dma_heap/")&&(eq(g+14,"system_uncached_heap")||eq(g+14,"system_uncached")||eq(g+14,"system-uncached")); dev_ion_mark((u64)r,unc); }
     return r; }
   case 437:{ P(1); return sc(437,x[0],(u64)p1.p,x[2],x[3]); }
   case 78:{ const char*g=(const char*)x[1]; if(eq(g,"/proc/self/exe")){ extern const char*prog; u64 l=strlen(prog); if(l>x[3])l=x[3]; memcpy((void*)x[2],prog,l); return l; } P(1); if(lent(x[0],p1.p))return -EINVAL; i64 r=sc(78,x[0],(u64)p1.p,x[2],x[3]); return r>0?back((char*)x[2],r):r; }

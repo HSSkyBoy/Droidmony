@@ -129,6 +129,11 @@ static int open_heap(u32&mask){
         mask=1u<<heaps[i].id; return h;
       }
     }
+    for(u32 i=0;i<q.count&&i<32;i++){
+      if(heaps[i].id<32&&heaps[i].type==0){
+        mask=1u<<heaps[i].id; return h;
+      }
+    }
     errno=ENODEV;
   }
   int e=errno; close(h); errno=e; return -1;

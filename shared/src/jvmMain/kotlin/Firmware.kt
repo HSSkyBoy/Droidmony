@@ -314,10 +314,10 @@ object Firmware {
      * so that a file a later version no longer brings gives its place back, and changes are always made to the firmware's own text. A file the user has changed stays as it is; the new one becomes its original (`edited`).
      * Folders that are links to another container's are left to that one.
      */
-    /** Droidmony's Mesa/Vulkan/GLES overlay files; skipped on native HVGR hosts so the firmware's own Maleoon driver stays intact. */
+    /** Droidmony's Mesa/Vulkan/GLES/OpenCL overlay files; skipped on native HVGR hosts so the firmware's own Maleoon driver stays intact. */
     private fun gpuOverlay(p: String) = p.startsWith("vendor/etc/vulkan/icd.d/") ||
         (p.startsWith("vendor/lib64/passthrough/") || p.startsWith("vendor/lib64/chipsetsdk/")) &&
-        p.substringAfterLast('/').let { it.startsWith("vulkan.") || it.startsWith("libEGL_impl") || it.startsWith("libGLESv") || it.startsWith("libgallium") }
+        p.substringAfterLast('/').let { it.startsWith("vulkan.") || it.startsWith("libEGL_impl") || it.startsWith("libGLESv") || it.startsWith("libOpenCL_impl") || it.startsWith("libgallium") }
 
     fun overlay(dir: File, kind: String, edited: File?, first: Boolean, ear: Upgrade.Ear = Upgrade.Ear { _, _, _ -> }, nativeHvgr: Boolean = false, mine: () -> InputStream) {
         val root = File(dir, "root"); val list = File(dir, "laid"); val aside = File(dir, "original"); val tops = listOf("root", if (kind == "pc") "pc" else "phone") /* a tablet gets the phone's */; val was = if (list.isFile) list.readLines().filter { it.isNotEmpty() }.toSet() else emptySet(); val sure = first || list.isFile // else it is not known which files are the firmware's
