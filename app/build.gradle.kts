@@ -29,7 +29,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.foundation:foundation:1.13.1")
     implementation("androidx.compose.material3:material3:1.5.0")
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation(project(":shizuku"))
 }
 kotlin { compilerOptions { optIn.addAll("androidx.compose.material3.ExperimentalMaterial3Api", "androidx.compose.material3.ExperimentalMaterial3ExpressiveApi", "androidx.compose.foundation.ExperimentalFoundationApi", "androidx.compose.foundation.layout.ExperimentalLayoutApi") } }
