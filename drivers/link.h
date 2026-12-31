@@ -118,6 +118,7 @@ struct IonQuery { u32 count,pad; u64 heaps; u32 reserved[2]; };
 struct IonAlloc { u64 len; u32 mask,flags,fd,pad; };
 static int open_heap(u32&mask){
   int h=open("/dev/dma_heap/system",O_RDONLY|O_CLOEXEC);
+  if(h<0&&errno==ENOENT)h=open("/dev/dma_heap/system_heap",O_RDONLY|O_CLOEXEC);
   if(h>=0||errno!=ENOENT)return h;
   h=open("/dev/ion",O_RDONLY|O_CLOEXEC);
   if(h<0)return -1;

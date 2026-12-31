@@ -2,6 +2,7 @@
 // The class layout follows IDisplayBufferVdi of the firmware.
 #include "link.h"
 #include "ohos.h"
+#include <dirent.h>
 #include <stdarg.h>
 #include <sys/wait.h>
 enum { OK=0, FAIL=-1, BAD=-3, UNSUPPORTED=-5 };
@@ -47,31 +48,43 @@ struct Buffers {
   virtual int32_t ReAllocMem(const AllocInfo&a,const BufferHandle&,BufferHandle*&out)const{ return AllocMem(a,out); }
   virtual int32_t CloneDmaBufferHandle(const BufferHandle&,BufferHandle*&)const{ return UNSUPPORTED; }
 };
+static void klog(const char*f,...){ char b[512]; va_list a; va_start(a,f); int n=vsnprintf(b,sizeof b,f,a); va_end(a); if(n<=0)return; if(n>=(int)sizeof b)n=(int)sizeof b-1; int fd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC); if(fd>=0){ ssize_t w=write(fd,b,(size_t)n); (void)w; close(fd); } HiLogPrint(3,4,0xD001400,"mshbuf","%{public}s",b); }
 // Stock Kirin vendor libgralloc_priv.z.so (DT_NEEDED by native Maleoon libhvgr_*.so)
-// imports private gralloc::GrallocAttrBufferMgr symbols from libdisplay_buffer_vdi_impl.z.so.
-// Export safe stubs so libgralloc_priv.z.so relocates cleanly against Droidmony's BufferVdi.
+// imports private gralloc::GrallocAttrBufferMgr singleton methods from libdisplay_buffer_vdi_impl.z.so.
+// Export safe non-static member stubs (x0=this, x1=&PrivHandle) so libgralloc_priv.z.so relocates cleanly.
 namespace gralloc {
 struct PrivHandle;
 static void*probe_lib=nullptr;
 struct __attribute__((visibility("default"))) GrallocAttrBufferMgr {
+  u8 pad[256];
   static GrallocAttrBufferMgr& GetInstance();
-  static int32_t AllocAttrBuffer(PrivHandle&);
-  static int32_t FreeAttrBuffer(PrivHandle&);
+  int32_t AllocAttrBuffer(PrivHandle&);
+  int32_t FreeAttrBuffer(PrivHandle&);
 };
 GrallocAttrBufferMgr& GrallocAttrBufferMgr::GetInstance(){
-  if(probe_lib){ auto f=(GrallocAttrBufferMgr&(*)())dlsym(probe_lib,"_ZN7gralloc20GrallocAttrBufferMgr11GetInstanceEv"); if(f&&f!=&GetInstance)return f(); }
-  static GrallocAttrBufferMgr m; return m;
+  static GrallocAttrBufferMgr m={};
+  if(probe_lib){
+    static bool in=false;
+    if(!in){ in=true; auto f=(GrallocAttrBufferMgr&(*)())dlsym(probe_lib,"_ZN7gralloc20GrallocAttrBufferMgr11GetInstanceEv"); if(f){ auto&r=f(); in=false; return r; } in=false; }
+  }
+  return m;
 }
 int32_t GrallocAttrBufferMgr::AllocAttrBuffer(PrivHandle&h){
-  if(probe_lib){ auto f=(int32_t(*)(PrivHandle&))dlsym(probe_lib,"_ZN7gralloc20GrallocAttrBufferMgr15AllocAttrBufferERNS_10PrivHandleE"); if(f&&f!=&AllocAttrBuffer)return f(h); }
+  if(probe_lib){
+    static bool in=false;
+    if(!in){ in=true; auto f=(int32_t(*)(GrallocAttrBufferMgr*,PrivHandle&))dlsym(probe_lib,"_ZN7gralloc20GrallocAttrBufferMgr15AllocAttrBufferERNS_10PrivHandleE"); int32_t r=f?f(this,h):FAIL; in=false; return r; }
+  }
+  static u32 na=0; if(__atomic_fetch_add(&na,1,__ATOMIC_RELAXED)<4)klog("mshbuf: AllocAttrBuffer called (stub FAIL)\n");
   return FAIL;
 }
 int32_t GrallocAttrBufferMgr::FreeAttrBuffer(PrivHandle&h){
-  if(probe_lib){ auto f=(int32_t(*)(PrivHandle&))dlsym(probe_lib,"_ZN7gralloc20GrallocAttrBufferMgr14FreeAttrBufferERNS_10PrivHandleE"); if(f&&f!=&FreeAttrBuffer)return f(h); }
+  if(probe_lib){
+    static bool in=false;
+    if(!in){ in=true; auto f=(int32_t(*)(GrallocAttrBufferMgr*,PrivHandle&))dlsym(probe_lib,"_ZN7gralloc20GrallocAttrBufferMgr14FreeAttrBufferERNS_10PrivHandleE"); int32_t r=f?f(this,h):OK; in=false; return r; }
+  }
   return OK;
 }
 }
-static void klog(const char*f,...){ char b[512]; va_list a; va_start(a,f); int n=vsnprintf(b,sizeof b,f,a); va_end(a); if(n<=0)return; if(n>=(int)sizeof b)n=(int)sizeof b-1; int fd=open("/dev/kmsg",O_WRONLY|O_CLOEXEC); if(fd>=0){ ssize_t w=write(fd,b,(size_t)n); (void)w; close(fd); } HiLogPrint(3,4,0xD001400,"mshbuf","%{public}s",b); }
 static void probe_fd(const char*tag,int fd){ char p[40],l[96]; snprintf(p,sizeof p,"/proc/self/fd/%d",fd); ssize_t n=fd>=0?readlink(p,l,sizeof l-1):-1; if(n>=0)l[n]=0; else strcpy(l,"?"); klog("msh_hwbuf: %s fd=%d -> %s\n",tag,fd,l); }
 // One-shot crash-isolated probe of stock Kirin libdisplay_buffer_vdi_hw.z.so to capture its BufferHandle reserve[] layout.
 static void probe_hw_buffer(){
@@ -83,6 +96,8 @@ static void probe_hw_buffer(){
   pid_t pid=fork(); if(pid<0)return;
   if(pid==0){
     alarm(3);
+    { char hs[256]=""; int o=0; if(DIR*d=opendir("/dev/dma_heap")){ while(dirent*e=readdir(d)){ if(e->d_name[0]=='.')continue; int k=snprintf(hs+o,sizeof hs-(size_t)o,"%s%s",o?",":"",e->d_name); if(k>0&&o+k<(int)sizeof hs)o+=k; } closedir(d); }
+      klog("msh_hwbuf: heaps=[%s] ion_r=%d ion_rw=%d\n",hs,access("/dev/ion",R_OK),access("/dev/ion",R_OK|W_OK)); }
     void*lib=dlopen(hwso,RTLD_NOW|RTLD_LOCAL);
     if(!lib){ const char*e=dlerror(); klog("msh_hwbuf: dlopen failed: %s\n",e?e:"?"); _exit(0); }
     gralloc::probe_lib=lib;
@@ -90,9 +105,19 @@ static void probe_hw_buffer(){
     auto destroy=(void(*)(Buffers*))dlsym(lib,"DestroyDisplayBufferVdi");
     if(!create){ klog("msh_hwbuf: no CreateDisplayBufferVdi\n"); _exit(0); }
     Buffers*hw=create(); if(!hw){ klog("msh_hwbuf: create returned null\n"); _exit(0); }
-    AllocInfo a={64,64,(1ull<<3)|(1ull<<6)|(1ull<<8),12,0};
-    BufferHandle*h=nullptr; int32_t r=hw->AllocMem(a,h);
-    if(r||!h){ klog("msh_hwbuf: alloc(gpu) r=%d, retrying cpu\n",r); a.usage=(1ull<<0)|(1ull<<1)|(1ull<<3); h=nullptr; r=hw->AllocMem(a,h); }
+    struct Try { const char*name; u64 usage; };
+    static const Try tries[]={
+      {"gpu",(1ull<<3)|(1ull<<8)|(1ull<<9)},
+      {"cpu",(1ull<<0)|(1ull<<1)|(1ull<<3)},
+      {"cgpu",(1ull<<0)|(1ull<<1)|(1ull<<3)|(1ull<<8)|(1ull<<9)},
+      {"dma",(1ull<<3)},
+    };
+    BufferHandle*h=nullptr; int32_t r=FAIL;
+    for(const auto&t:tries){
+      AllocInfo a={64,64,t.usage,12,0}; errno=0; h=nullptr; r=hw->AllocMem(a,h);
+      if(!r&&h){ klog("msh_hwbuf: alloc(%s) ok\n",t.name); break; }
+      klog("msh_hwbuf: alloc(%s) r=%d errno=%d\n",t.name,r,errno);
+    }
     if(!r&&h){
       klog("msh_hwbuf: ok fd=%d w=%d h=%d stride=%d size=%d fmt=%d usage=%llx phy=%llx rfds=%u rints=%u\n",
            h->fd,h->width,h->height,h->stride,h->size,h->format,(unsigned long long)h->usage,(unsigned long long)h->phyAddr,h->reserveFds,h->reserveInts);
@@ -107,7 +132,7 @@ static void probe_hw_buffer(){
         klog("%s\n",line);
       }
       hw->FreeMem(*h);
-    } else klog("msh_hwbuf: alloc(cpu) r=%d\n",r);
+    }
     if(destroy)destroy(hw);
     _exit(0);
   }
