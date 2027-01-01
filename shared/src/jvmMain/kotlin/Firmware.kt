@@ -216,8 +216,7 @@ object Firmware {
         val pack = try {
             sink.openRead().use { look(it) }
         } catch (e: IOException) {
-            metaFile.delete()
-            sink.abort()
+            try { sink.abort() } finally { metaFile.delete() }
             throw e
         }
         sink.commit()
