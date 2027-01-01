@@ -68,7 +68,7 @@ HarmonyOS 的每个进程都作为应用内的普通 Linux 进程运行。Androi
 
 ## 参与项目
 
-问题、建议和机型测试结果请提交到 [issue](https://github.com/NarYuki/Droidmony/issues/new/choose)，使用上的疑问请发到 [Discussions](https://github.com/NarYuki/Droidmony/discussions)。提交 Pull Request 的方法见 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
+问题、建议和机型问题请提交到 [issue](https://github.com/NarYuki/Droidmony/issues/new/choose)，使用上的疑问和正常运行的机型分享请发到 [Discussions](https://github.com/NarYuki/Droidmony/discussions)。提交 Pull Request 的方法见 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。也欢迎翻译应用（[翻译方法](docs/translating.zh.md)）。安全漏洞请[私下报告](SECURITY.md#安全)。
 
 ## 权利声明
 
