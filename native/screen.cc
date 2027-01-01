@@ -11,7 +11,7 @@ extern "C" {
 void*dlopen(const char*,int); void*dlsym(void*,const char*);
 typedef __SIZE_TYPE__ size_t; typedef long ssize_t; struct iovec{ void*b; size_t n; }; struct msghdr{ void*name; u32 namelen; iovec*iov; size_t iovlen; void*control; size_t controllen; int flags; }; struct pollfd{ int fd; short ev,rev; };
 int socket(int,int,int); int bind(int,const void*,u32); int listen(int,int); int accept4(int,void*,u32*,int); ssize_t sendmsg(int,const msghdr*,int); ssize_t recvmsg(int,msghdr*,int); int poll(pollfd*,unsigned long,int); int close(int); int shutdown(int,int); int dup(int); int fstat(int,void*); int getsockopt(int,int,int,void*,u32*); u32 getuid(); int usleep(u32); int fcntl(int,int,...); ssize_t readlink(const char*,char*,size_t); int access(const char*,int); int snprintf(char*,size_t,const char*,...); int memcmp(const void*,const void*,size_t); int eventfd(u32,int); ssize_t read(int,void*,size_t); ssize_t write(int,const void*,size_t); int memfd_create(const char*,unsigned); int ftruncate(int,long); void*mmap(void*,size_t,int,int,int,long); int munmap(void*,size_t); long syscall(long,...); struct timespec{ long s,n; }; int clock_gettime(int,timespec*);
-void*memset(void*,int,size_t); void*memcpy(void*,const void*,size_t); size_t strlen(const char*); int*__errno(); int pthread_create(long*,const void*,void*(*)(void*),void*); int __android_log_print(int,const char*,const char*,...);
+void*memset(void*,int,size_t); void*memcpy(void*,const void*,size_t); size_t strlen(const char*); int*__errno(); int pthread_create(long*,const void*,void*(*)(void*),void*); int pthread_detach(long); int __android_log_print(int,const char*,const char*,...);
 struct AHB; struct AHBDesc{ u32 w,h,layers,format; u64 usage; u32 stride,r0; u64 r1; }; struct NH{ int version,numFds,numInts,data[]; };
 int AHardwareBuffer_allocate(const AHBDesc*,AHB**); void AHardwareBuffer_describe(const AHB*,AHBDesc*); void AHardwareBuffer_release(AHB*); const NH*AHardwareBuffer_getNativeHandle(const AHB*);
 struct Win; struct SC; struct Tx; struct Stats; Win*ANativeWindow_fromSurface(void*env,void*surface); void ANativeWindow_release(Win*);
@@ -137,14 +137,26 @@ static void plain(int s,DMsg&m){ AHBDesc d; memset(&d,0,sizeof d); d.w=(u32)m.si
 static Lk vl; static VibMsg vib_last; static u32 vib_seq,vib_seen,vib_conns;
 static void vib_push(const VibMsg&q){ vl.lock(); vib_last=q; if(vib_last.count>VIB_MAX_STEPS)vib_last.count=VIB_MAX_STEPS; __atomic_add_fetch(&vib_seq,1,__ATOMIC_RELEASE); vl.unlock(); syscall(98,&vib_seq,129,1,nullptr,nullptr,0); }
 static void vib_serve(int s){ __atomic_add_fetch(&vib_conns,1,__ATOMIC_ACQ_REL); VibMsg q; for(;;){ iovec v={&q,sizeof q}; msghdr h; memset(&h,0,sizeof h); h.iov=&v; h.iovlen=1; ssize_t r; do r=recvmsg(s,&h,0x40000000); while(r<0&&*__errno()==4); if(r<(ssize_t)sizeof q)break; vib_push(q); } if(__atomic_sub_fetch(&vib_conns,1,__ATOMIC_ACQ_REL)==0){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); } }
+template<class T,u32 N,bool Overwrite>
+struct CmdQ{
+  Lk l; T q[N]; u32 h,t,seq; bool rst;
+  bool push_locked(const T&c){ if(h-t>=N){ if(!Overwrite)return false; t++; } q[h++&(N-1)]=c; __atomic_add_fetch(&seq,1,__ATOMIC_RELEASE); return true; }
+  void reset_locked(){ t=h; rst=true; __atomic_add_fetch(&seq,1,__ATOMIC_RELEASE); }
+  void wake(){ syscall(98,&seq,129,1,nullptr,nullptr,0); }
+  T pop(const T&rval){ for(;;){ u32 cur=__atomic_load_n(&seq,__ATOMIC_ACQUIRE); l.lock(); if(rst){ rst=false; l.unlock(); return rval; } if(h!=t){ T c=q[t++&(N-1)]; l.unlock(); return c; } l.unlock(); syscall(98,&seq,128,cur,nullptr,nullptr,0); } }
+};
 // ---- sensors: HarmonyOS' sensor VDI sends SenCmd over MSHDISP (protocol/sen.h); Main.java answers with SensorManager events ----
-static Lk sen_sl,sen_ql; static int sen_fd=-1; static SenInfo sen_cat[SEN_MAX]; static int sen_ncat;
-static SenCmd sen_q[32]; static u32 sen_qh,sen_qt,sen_seq;
-static void sen_cmd_push(const SenCmd&q){ sen_ql.lock(); if(sen_qh-sen_qt<32)sen_q[sen_qh++&31]=q; __atomic_add_fetch(&sen_seq,1,__ATOMIC_RELEASE); sen_ql.unlock(); syscall(98,&sen_seq,129,1,nullptr,nullptr,0); }
-static void sen_serve(int s){ sen_sl.lock(); sen_fd=s; sen_sl.unlock(); SenCmd q; for(;;){ iovec v={&q,sizeof q}; msghdr h; memset(&h,0,sizeof h); h.iov=&v; h.iovlen=1; ssize_t r; do r=recvmsg(s,&h,0x40000000); while(r<0&&*__errno()==4); if(r<(ssize_t)sizeof q)break;
+static Lk sen_sl; static int sen_fd=-1; static u32 sen_gen; static SenInfo sen_cat[SEN_MAX]; static int sen_ncat;
+static CmdQ<SenCmd,64,false> sen_q;
+static void sen_reset(){ sen_sl.lock(); sen_q.l.lock(); sen_q.reset_locked(); sen_q.l.unlock(); sen_sl.unlock(); sen_q.wake(); }
+static void sen_serve(int s){
+  sen_sl.lock(); int prev=sen_fd; sen_fd=s; u32 g=++sen_gen;
+  if(prev>=0){ sen_q.l.lock(); sen_q.reset_locked(); sen_q.l.unlock(); shutdown(prev,2); }
+  sen_sl.unlock(); if(prev>=0)sen_q.wake();
+  SenCmd q; for(;;){ iovec v={&q,sizeof q}; msghdr h; memset(&h,0,sizeof h); h.iov=&v; h.iovlen=1; ssize_t r; do r=recvmsg(s,&h,0x40000000); while(r<0&&*__errno()==4); if(r<(ssize_t)sizeof q)break;
     if(q.op==SEN_LIST){ sen_sl.lock(); int n=sen_ncat; SenInfo tmp[SEN_MAX]; if(n>0)memcpy(tmp,sen_cat,(size_t)n*sizeof(SenInfo)); sen_sl.unlock(); u8 zero=0; iovec ov={n>0?(void*)tmp:(void*)&zero,n>0?(size_t)n*sizeof(SenInfo):1}; msghdr oh; memset(&oh,0,sizeof oh); oh.iov=&ov; oh.iovlen=1; sendmsg(s,&oh,0x4000); }
-    else if(q.op==SEN_ENABLE||q.op==SEN_DISABLE||q.op==SEN_BATCH)sen_cmd_push(q); }
-  sen_sl.lock(); if(sen_fd==s)sen_fd=-1; sen_sl.unlock(); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); }
+    else if(q.op==SEN_ENABLE||q.op==SEN_DISABLE||q.op==SEN_BATCH){ bool ok=false; sen_sl.lock(); if(sen_fd==s&&g==sen_gen){ sen_q.l.lock(); ok=sen_q.push_locked(q); sen_q.l.unlock(); } sen_sl.unlock(); if(ok)sen_q.wake(); } }
+  bool mine=false; sen_sl.lock(); if(sen_fd==s&&g==sen_gen){ sen_fd=-1; mine=true; sen_q.l.lock(); sen_q.reset_locked(); sen_q.l.unlock(); } sen_sl.unlock(); if(mine)sen_q.wake(); }
 // ---- Wi-Fi: HarmonyOS' Wi-Fi HAL/wpa sends WifiCmd over MSHDISP (protocol/wifi.h); Main.java answers via wifiDone() ----
 struct WifiWait{ u32 id,done; int res; bool used; };
 static Lk wifi_ql; static WifiCmd wifi_q[16]; static WifiWait wifi_w[16]; static u32 wifi_qh,wifi_qt,wifi_seq,wifi_next_id;
@@ -185,24 +197,29 @@ static void wifi_reset(){
   wifi_ql.unlock();
 }
 // ---- GNSS: HarmonyOS' vendorGnssAdapter.so sends GpsCmd over MSHDISP (protocol/gps.h); Main.java answers with LocationManager fixes ----
-static Lk gps_sl,gps_ql; static int gps_fd=-1;
-static GpsCmd gps_q[16]; static u32 gps_qh,gps_qt,gps_seq;
-static void gps_cmd_push(const GpsCmd&q){ gps_ql.lock(); if(gps_qh-gps_qt<16)gps_q[gps_qh++&15]=q; __atomic_add_fetch(&gps_seq,1,__ATOMIC_RELEASE); gps_ql.unlock(); syscall(98,&gps_seq,129,1,nullptr,nullptr,0); }
-static void gps_serve(int s){ gps_sl.lock(); gps_fd=s; gps_sl.unlock(); GpsCmd q; for(;;){ iovec v={&q,sizeof q}; msghdr h; memset(&h,0,sizeof h); h.iov=&v; h.iovlen=1; ssize_t r; do r=recvmsg(s,&h,0x40000000); while(r<0&&*__errno()==4); if(r<(ssize_t)sizeof q)break;
-    if(q.op==GPS_START||q.op==GPS_STOP)gps_cmd_push(q); }
-  gps_sl.lock(); if(gps_fd==s)gps_fd=-1; gps_sl.unlock(); GpsCmd rst={GPS_RESET,0}; gps_cmd_push(rst); }
+static Lk gps_sl; static int gps_fd=-1; static u32 gps_gen;
+static CmdQ<GpsCmd,16,true> gps_q;
+static void gps_reset(){ gps_sl.lock(); gps_q.l.lock(); gps_q.reset_locked(); gps_q.l.unlock(); gps_sl.unlock(); gps_q.wake(); }
+static void gps_serve(int s){
+  gps_sl.lock(); int prev=gps_fd; gps_fd=s; u32 g=++gps_gen;
+  if(prev>=0){ gps_q.l.lock(); gps_q.reset_locked(); gps_q.l.unlock(); shutdown(prev,2); }
+  gps_sl.unlock(); if(prev>=0)gps_q.wake();
+  GpsCmd q; for(;;){ iovec v={&q,sizeof q}; msghdr h; memset(&h,0,sizeof h); h.iov=&v; h.iovlen=1; ssize_t r; do r=recvmsg(s,&h,0x40000000); while(r<0&&*__errno()==4); if(r<(ssize_t)sizeof q)break;
+    if(q.op==GPS_START||q.op==GPS_STOP){ bool ok=false; gps_sl.lock(); if(gps_fd==s&&g==gps_gen){ gps_q.l.lock(); ok=gps_q.push_locked(q); gps_q.l.unlock(); } gps_sl.unlock(); if(ok)gps_q.wake(); } }
+  bool mine=false; gps_sl.lock(); if(gps_fd==s&&g==gps_gen){ gps_fd=-1; mine=true; gps_q.l.lock(); gps_q.reset_locked(); gps_q.l.unlock(); } gps_sl.unlock(); if(mine)gps_q.wake(); }
 // how bright HarmonyOS wants the panel; -1 when it has ended
 static const int LF=eventfd(0,02000000); static int lit_n=-1; static void lit(int n){ __atomic_store_n(&lit_n,n,__ATOMIC_RELEASE); u64 o=1; write(LF,&o,8); }
 static void*serve(void*p){ int s=(int)(long)p; Scr*z=S; u32 run=0; DMsg*m=new DMsg; Snd*snd=nullptr; int fds[D_MAXL+1]; for(;;){ int n=get(s,*m,fds,D_MAXL+1); if(n<0)break; if(m->type==D_ALLOC)alloc(s,*m); else if(m->type==D_PLAIN)plain(s,*m); else if(m->type==D_POWER){ if(m->n&&!off())let_go(__atomic_exchange_n(&slept,hold(),__ATOMIC_ACQ_REL)); __atomic_store_n(&S[m->w==1].dark,m->n?2:1,__ATOMIC_RELEASE); LOG("HarmonyOS' screen %d: %s",m->w,m->n?"off":"on"); } else if(m->type==D_LIGHT){ S[m->w==1].light=(int)m->n; if((m->w==1)==front)lit((int)m->n); } else if(m->type==D_AUDIO||m->type==D_MIC){ sound_end(snd); snd=sound(s,*m); } else if(m->type==D_CAMERA){ static void(*go)(int,bool); if(!go)if(void*l=dlopen("libcam.so",2))go=(void(*)(int,bool))dlsym(l,"cam_serve"); for(int i=0;i<n;i++)close(fds[i]); if(go)go(s,S[1].W>0); break; } else if(m->type==D_VIBRATOR){ for(int i=0;i<n;i++)close(fds[i]); vib_serve(s); break; } else if(m->type==D_SENSOR){ for(int i=0;i<n;i++)close(fds[i]); sen_serve(s); break; } else if(m->type==D_WIFI){ for(int i=0;i<n;i++)close(fds[i]); wifi_serve(s); break; } else if(m->type==D_GPS){ for(int i=0;i<n;i++)close(fds[i]); gps_serve(s); break; } else if(m->type==D_VIDEO){ video(s,*m,n?fds[0]:-1); for(int i=0;i<n;i++)close(fds[i]); break; } else if(m->type==D_FREE)buf_drop(m->seq,0,true); else if(m->type==D_SHOW){ show(*z,*m,fds,n,run); continue; } else if(m->type==D_DISPLAY){ z=&S[m->n==1]; while(!z->W)usleep(20000); m->type=D_HELLO; m->w=z->W; m->h=z->H; m->hz=z->HZ; m->dpi=z->DPI; m->n=S[1].W?2:1; put(s,*m,D_HEAD,-1); quick(); cl.lock(); z->comp=s; run=__atomic_add_fetch(&z->run,1,__ATOMIC_ACQ_REL); cl.unlock(); LOG("display driver connected: screen %d, %dx%d %d Hz",(int)(z-S),z->W,z->H,z->HZ); } for(int i=0;i<n;i++)close(fds[i]); }
   cl.lock(); if(z->comp==s)z->comp=-1; cl.unlock(); sound_end(snd); close(s); delete m; return nullptr; }
-static void*door(void*p){ int l=(int)(long)p; for(;;){ int s=accept4(l,nullptr,nullptr,02000000); if(s<0){ usleep(10000); continue; } u32 who[3]={0,~0u,0},n=12; getsockopt(s,1,17,who,&n); long t; if(who[1]!=getuid()||pthread_create(&t,nullptr,serve,(void*)(long)s))close(s); } return nullptr; }
+static int listen_fd=-1;
+static void*door(void*p){ int l=(int)(long)p; for(;;){ int s=accept4(l,nullptr,nullptr,02000000); if(s<0){ int e=*__errno(); if(e==4||e==11||e==23||e==24||e==103){ usleep(10000); continue; } break; } u32 who[3]={0,~0u,0},n=12; getsockopt(s,1,17,who,&n); long t; if(who[1]!=getuid()||pthread_create(&t,nullptr,serve,(void*)(long)s))close(s); else pthread_detach(t); } int cur=l; __atomic_compare_exchange_n(&listen_fd,&cur,-1,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); close(l); return nullptr; }
 // the address: the one the runtime makes of MSHDISP (runtime/sys.cc, sun()), with the number of this run of HarmonyOS in it
-J int Java_moe_n4tsu_ash_Main_listen(void*,void*,long magic){ static int l=-1; static bool on; int old=l; l=socket(1,5|02000000,0); struct{ unsigned short fam; char p[108]; }a; memset(&a,0,sizeof a); a.fam=1; a.p[1]='m'; for(int i=0;i<8;i++)a.p[2+i]="0123456789abcdef"[(u64)magic>>(60-4*i)&15]; size_t k=strlen(MSHDISP); memcpy(a.p+10,MSHDISP,k); if(bind(l,&a,(u32)(2+10+k))||listen(l,64)){ int e=*__errno(); LOG("listen: %d",e); return e; } (void)old; long t; pthread_create(&t,nullptr,door,(void*)(long)l); if(!on){ on=true; pthread_create(&t,nullptr,beats,nullptr); } return 0; }
+J int Java_moe_n4tsu_ash_Main_listen(void*,void*,long magic){ static bool on; int nl=socket(1,5|02000000,0); if(nl<0)return *__errno(); struct{ unsigned short fam; char p[108]; }a; memset(&a,0,sizeof a); a.fam=1; a.p[1]='m'; for(int i=0;i<8;i++)a.p[2+i]="0123456789abcdef"[(u64)magic>>(60-4*i)&15]; size_t k=strlen(MSHDISP); memcpy(a.p+10,MSHDISP,k); if(bind(nl,&a,(u32)(2+10+k))||listen(nl,64)){ int e=*__errno(); close(nl); LOG("listen: %d",e); return e; } int old=__atomic_exchange_n(&listen_fd,nl,__ATOMIC_ACQ_REL); if(old>=0)shutdown(old,2); long t; if(!pthread_create(&t,nullptr,door,(void*)(long)nl))pthread_detach(t); else { int cur=nl; __atomic_compare_exchange_n(&listen_fd,&cur,-1,false,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED); close(nl); return 11; } if(!on){ on=true; if(!pthread_create(&t,nullptr,beats,nullptr))pthread_detach(t); } return 0; }
 J int Java_moe_n4tsu_ash_Main_asleep(void*,void*){ return off(); }
 // waits until it changes
 J int Java_moe_n4tsu_ash_Main_brightness(void*,void*){ u64 o; read(LF,&o,8); return __atomic_load_n(&lit_n,__ATOMIC_ACQUIRE); }
 // HarmonyOS has ended: nobody will ask for its buffers again
-J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); SenCmd rst={SEN_RESET,0,0,0}; sen_cmd_push(rst); GpsCmd grst={GPS_RESET,0}; gps_cmd_push(grst); wifi_reset(); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); for(Scr&z:S){ z.sl.lock(); z.now_n=0; z.sl.unlock(); z.dark=0; } bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
+J void Java_moe_n4tsu_ash_Main_forget(void*,void*){ VibMsg stop; memset(&stop,0,sizeof stop); stop.op=VIB_STOP; vib_push(stop); sen_reset(); gps_reset(); wifi_reset(); let_go(__atomic_exchange_n(&slept,(Held*)nullptr,__ATOMIC_ACQ_REL)); for(Scr&z:S){ z.sl.lock(); z.now_n=0; z.sl.unlock(); z.dark=0; } bl.lock(); int n=0; for(auto&h:bufs)for(Buf**p=&h;*p;){ Buf*b=*p; b->dead=true; if(b->pins>0){ p=&b->next; continue; } *p=b->next; nbuf--; n++; AHardwareBuffer_release(b->b); delete b; } bl.unlock(); lit(-1); frames=0; LOG("%d buffers of the last run let go, %u still shown",n,nbuf); }
 J void Java_moe_n4tsu_ash_Main_senCatalog(void**env,void*,void*types,void*ranges,void*res,void*powers,void*minUs,void*maxUs,int count){
   if(count<0)count=0; if(count>SEN_MAX)count=SEN_MAX;
   int ty[SEN_MAX],mn[SEN_MAX],mx[SEN_MAX]; float rg[SEN_MAX],rs[SEN_MAX],pw[SEN_MAX];
@@ -212,7 +229,7 @@ J void Java_moe_n4tsu_ash_Main_senCatalog(void**env,void*,void*types,void*ranges
   sen_sl.lock(); sen_ncat=count; for(int i=0;i<count;i++)sen_cat[i]={ty[i],rg[i],rs[i],pw[i],mn[i],mx[i]}; sen_sl.unlock();
   LOG("sensor catalog: %d sensors",count); }
 J int Java_moe_n4tsu_ash_Main_senNext(void**env,void*,void*out){
-  SenCmd q; for(;;){ u32 cur=__atomic_load_n(&sen_seq,__ATOMIC_ACQUIRE); sen_ql.lock(); if(sen_qh!=sen_qt){ q=sen_q[sen_qt++&31]; sen_ql.unlock(); break; } sen_ql.unlock(); syscall(98,&sen_seq,128,cur,nullptr,nullptr,0); }
+  SenCmd q=sen_q.pop({SEN_RESET,0,0,0});
   int b[3]={(int)q.op,q.type,q.period_us}; ((void(*)(void*,void*,int,int,const int*))((void**)*env)[211])(env,out,0,3,b); return 3; }
 // A phone that folds: the magnet (type 17: which values are valid, 1: open) and the hinge (type 267: the angle is the 7th value), as OpenHarmony's window manager reads them.
 J void Java_moe_n4tsu_ash_Main_senFold(void*,void*,long ts,int hall,float angle){
@@ -233,7 +250,7 @@ J void Java_moe_n4tsu_ash_Main_wifiDone(void*,void*,int id,int res){
   int slot=-1; wifi_ql.lock(); for(int i=0;i<16;i++)if(wifi_w[i].used&&wifi_w[i].id==(u32)id){ wifi_w[i].res=res; __atomic_store_n(&wifi_w[i].done,1,__ATOMIC_RELEASE); slot=i; break; } wifi_ql.unlock();
   if(slot>=0)syscall(98,&wifi_w[slot].done,129,1,nullptr,nullptr,0); }
 J int Java_moe_n4tsu_ash_Main_gpsNext(void**env,void*,void*out){
-  GpsCmd q; for(;;){ u32 cur=__atomic_load_n(&gps_seq,__ATOMIC_ACQUIRE); gps_ql.lock(); if(gps_qh!=gps_qt){ q=gps_q[gps_qt++&15]; gps_ql.unlock(); break; } gps_ql.unlock(); syscall(98,&gps_seq,128,cur,nullptr,nullptr,0); }
+  GpsCmd q=gps_q.pop({GPS_RESET,0});
   int b[2]={(int)q.op,(int)q.interval_ms}; ((void(*)(void*,void*,int,int,const int*))((void**)*env)[211])(env,out,0,2,b); return 2; }
 J void Java_moe_n4tsu_ash_Main_gpsFix(void*,void*,int flags,int sats,double lat,double lon,double alt,float speed,float bearing,float hacc,float vacc,float sacc,float bacc,long timeMs,long bootNs){
   GpsFix f; memset(&f,0,sizeof f); f.flags=(u32)flags; f.sats=(u32)sats; f.lat=lat; f.lon=lon; f.alt=alt; f.speed=speed; f.bearing=bearing; f.hacc=hacc; f.vacc=vacc; f.sacc=sacc; f.bacc=bacc; f.time_ms=timeMs; f.boot_ns=(u64)bootNs;
