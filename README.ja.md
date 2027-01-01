@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://droidmony.top/">公式サイト</a> ·
   <a href="#はじめかた">はじめかた</a> ·
   <a href="#仕組み">仕組み</a> ·
   <a href="docs/building.md">ビルド</a> ·

@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://droidmony.top/">官方网站</a> ·
   <a href="#开始使用">开始使用</a> ·
   <a href="#工作原理">工作原理</a> ·
   <a href="docs/building.zh.md">构建</a> ·
