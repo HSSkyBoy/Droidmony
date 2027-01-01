@@ -2,13 +2,17 @@ package moe.n4tsu.ash
 
 import android.content.Context
 import droidmony.*
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 /** The devices as files: files/ID/root is a HarmonyOS, files/devices/ID.conf its settings. Used by the pages (process :home) and by the runtime's process. */
 object Store {
     @JvmStatic fun read(f: File): String = try { f.readText() } catch (e: IOException) { "" }
+    /** Reads up to [limit] bytes from [i]; InputStream.readNBytes requires Android 13 (API 33). */
+    fun readBytes(i: InputStream, limit: Int): ByteArray { val o = ByteArrayOutputStream(minOf(limit, 1 shl 14).coerceAtLeast(0)); val b = ByteArray(1 shl 14); while (o.size() < limit) { val n = i.read(b, 0, minOf(b.size, limit - o.size())); if (n < 0) break; o.write(b, 0, n) }; return o.toByteArray() }
 
     /** Whole or not at all: the other process may read at any moment. */
     @JvmStatic fun write(f: File, t: String) { f.parentFile?.mkdirs(); val n = File(f.path + ".new" + android.os.Process.myPid()); n.writeText(t); if (!n.renameTo(f)) throw IOException("$f") }
