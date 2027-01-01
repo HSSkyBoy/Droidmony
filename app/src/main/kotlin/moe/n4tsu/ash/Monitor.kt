@@ -77,7 +77,8 @@ class Monitor(private val c: Context, private val id: String, private val frames
         }
         Main.unseen(stage.busy && !Main.bgBlocked()); val fresh = took.putIfAbsent(stage, now - since) == null; if (stage.busy) fault(); val load = if (stage.busy) load() else null; if (!over) Running.tell(c, stage, load)
         if (seen) measure(now, pids)
-        val sleeps = Main.asleep() != 0; if (sleeps && !slept) Main.now?.keep(true); slept = sleeps
+        val off = Main.asleep() != 0; if (off && !slept) Main.now?.keep(true); slept = off
+        val sleeps = Main.sleeping()
         val s = droidmony.State(stage, since, took.toMap(), last, sleeps, load); val t = s.toString()
         if (!over && t != said) { said = t; try { Store.write(File(run, "state"), t) } catch (e: IOException) { } }
         if (fresh && stage == Stage.READY && Store.conf(c, id)[Settings.APPS].isNotEmpty()) Work.begin(c, id)
