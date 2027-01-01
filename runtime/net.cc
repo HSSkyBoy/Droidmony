@@ -10,7 +10,9 @@ enum{ LO=1,ETH=2,WLAN=3,RMNET=4,SAP=5 };
 static const char*const IF[]={0,"lo","eth0","wlan0","rmnet0","wlan1"};
 // Only expose an extra AP interface to a guest on a concurrent Android radio.
 static int last_iface(){
-  char b[300]; memcpy(b,root,rootlen); memcpy(b+rootlen,"/dev/msh/hotspot_coex",sizeof "/dev/msh/hotspot_coex");
+  char b[400];
+  if((u64)rootlen>sizeof b-sizeof "/dev/msh/hotspot_coex")return RMNET;
+  memcpy(b,root,rootlen); memcpy(b+rootlen,"/dev/msh/hotspot_coex",sizeof "/dev/msh/hotspot_coex");
   return sc(N_faccessat,-100,(u64)b,0)?RMNET:SAP;
 }
 static int byname(const char*n){
