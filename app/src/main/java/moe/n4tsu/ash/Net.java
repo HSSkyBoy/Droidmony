@@ -61,11 +61,14 @@ class Net {
   private volatile boolean stopping;
   private Boolean hotspotHost;
   boolean syncEnabled() {
-    return !stopping && !closed && droidmony.Hotspot.Companion.requested(conf, android.os.Build.VERSION.SDK_INT)
-        && ShizukuBridge.isReady();
+    return syncEnabled(ShizukuBridge.isShell());
   }
-  private void syncHotspot() {
-    if (syncEnabled()) {
+  private boolean syncEnabled(boolean shellReady) {
+    return !stopping && !closed && droidmony.Hotspot.Companion.requested(conf, android.os.Build.VERSION.SDK_INT)
+        && shellReady;
+  }
+  private void syncHotspotLocked(boolean shellReady) {
+    if (syncEnabled(shellReady)) {
       if (hotspot == null) {
         // A firmware without an AP host must never be asked to disable its WLAN for sharing.
         if (hotspotHost == null) hotspotHost = droidmony.Firmware.INSTANCE.hasHotspotHost(out.getParentFile().getParentFile());
@@ -79,7 +82,7 @@ class Net {
       hotspot = null;
     }
   }
-  synchronized void stopHotspotSync() { stopping = true; syncHotspot(); }
+  synchronized void stopHotspotSync() { stopping = true; syncHotspotLocked(false); }
 
   void close() {
     stopHotspotSync();
@@ -122,17 +125,18 @@ class Net {
   void modem() { String b = android.os.Build.getRadioVersion(); write(out, "modem", droidmony.Identity.INSTANCE.modem(conf, b == null || b.isEmpty() ? "unknown" : b)); }
   void save() {
     boolean shizukuReady = ShizukuBridge.isReady();
+    boolean shellReady = shizukuReady && droidmony.Hotspot.Companion.requested(conf, android.os.Build.VERSION.SDK_INT) && ShizukuBridge.isShell();
     String priv = fetchConnectedWifiIfNeeded(shizukuReady);
     boolean wifiOn = isHostWifiEnabled(shizukuReady);
     synchronized (this) {
-      saveLocked(priv, wifiOn, shizukuReady);
+      saveLocked(priv, wifiOn, shizukuReady, shellReady);
     }
   }
 
-  private void saveLocked(String priv, boolean wifiOn, boolean shizukuReady) { ip = gw = dns = dns2 = null; prefix = 24; try { if (lp != null) { for (LinkAddress a : lp.getLinkAddresses()) if (a.getAddress() instanceof Inet4Address && ip == null) { ip = a.getAddress(); prefix = a.getPrefixLength(); } for (RouteInfo r : lp.getRoutes()) if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address && !r.getGateway().isAnyLocalAddress()) gw = r.getGateway(); for (InetAddress d : lp.getDnsServers()) if (d instanceof Inet4Address) { if (dns == null) dns = d; else if (dns2 == null) dns2 = d; } }
+  private void saveLocked(String priv, boolean wifiOn, boolean shizukuReady, boolean shellReady) { ip = gw = dns = dns2 = null; prefix = 24; try { if (lp != null) { for (LinkAddress a : lp.getLinkAddresses()) if (a.getAddress() instanceof Inet4Address && ip == null) { ip = a.getAddress(); prefix = a.getPrefixLength(); } for (RouteInfo r : lp.getRoutes()) if (r.isDefaultRoute() && r.getGateway() instanceof Inet4Address && !r.getGateway().isAnyLocalAddress()) gw = r.getGateway(); for (InetAddress d : lp.getDnsServers()) if (d instanceof Inet4Address) { if (dns == null) dns = d; else if (dns2 == null) dns2 = d; } }
       // a mobile network without IPv4, or without a gateway: HarmonyOS only needs something to show, the data takes Android's way
       if (ip == null) ip = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 0, 2}); if (gw == null) gw = InetAddress.getByAddress(new byte[]{(byte) 192, 0, 0, 1}); if (dns == null) dns = InetAddress.getByAddress(new byte[]{8, 8, 8, 8}); } catch (UnknownHostException e) { return; }
-    radioLocked(priv, wifiOn, shizukuReady); NetworkCapabilities active = nc;
+    radioLocked(priv, wifiOn, shizukuReady, shellReady); NetworkCapabilities active = nc;
     kind = active == null && wifiNc == null ? 0 : droidmony.Link.INSTANCE.mode(conf, wifi != null && !wifi.isEmpty() ? 2 : !pc && active != null && active.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? 3 : 1 /* the PC version has no place for a card: mobile data is a cable there */);
     String t = num(ip) + " " + prefix + " " + num(gw) + " " + num(dns) + " " + kind + " " + (dns2 == null ? 0 : num(dns2)) + "\n"; if (!t.equals(last)) { last = t; write(run, "net", t); write(out, "net", t); } }
   String last = "", ssid = "", bssid = ""; int lock;
@@ -183,6 +187,13 @@ class Net {
     write(out, "wifi_scan", "");
   }
 
+  private void publishScanText(String text, String logMsg) {
+    if (closed) return;
+    hasScanData = !text.isEmpty();
+    write(out, "wifi_scan", text);
+    android.util.Log.i("msh", logMsg);
+  }
+
   private String fetchConnectedWifiIfNeeded(boolean shizukuReady) {
     NetworkCapabilities wnc = wifiCapabilities();
     if (wnc == null || !shizukuReady) return "";
@@ -209,15 +220,16 @@ class Net {
   /** Called now and then: strength changes without a call. */
   void radio() {
     boolean shizukuReady = ShizukuBridge.isReady();
+    boolean shellReady = shizukuReady && droidmony.Hotspot.Companion.requested(conf, android.os.Build.VERSION.SDK_INT) && ShizukuBridge.isShell();
     String priv = fetchConnectedWifiIfNeeded(shizukuReady);
     boolean wifiOn = isHostWifiEnabled(shizukuReady);
     synchronized (this) {
-      radioLocked(priv, wifiOn, shizukuReady);
+      radioLocked(priv, wifiOn, shizukuReady, shellReady);
     }
   }
 
-  private void radioLocked(String priv, boolean wifiOn, boolean shizukuReady) {
-    syncHotspot();
+  private void radioLocked(String priv, boolean wifiOn, boolean shizukuReady, boolean shellReady) {
+    syncHotspotLocked(shellReady);
     StringBuilder w = new StringBuilder();
     NetworkCapabilities wnc = wifiCapabilities();
     WifiInfo i = wnc != null && wnc.getTransportInfo() instanceof WifiInfo x ? x : null;
@@ -320,9 +332,7 @@ class Net {
         if (closed) return;
         text = collectScanText();
       }
-      hasScanData = !text.isEmpty();
-      write(out, "wifi_scan", text);
-      android.util.Log.i("msh", "wifi scan cache: " + countLines(text) + " aps (shizuku=" + ShizukuBridge.isReady() + ")");
+      publishScanText(text, "wifi scan cache: " + countLines(text) + " aps (shizuku=" + ShizukuBridge.isReady() + ")");
     } finally {
       scanInFlight.set(false);
     }
@@ -374,9 +384,7 @@ class Net {
         if (activeScan == latch) activeScan = null;
       }
       String text = collectScanText();
-      hasScanData = !text.isEmpty();
-      write(out, "wifi_scan", text);
-      android.util.Log.i("msh", "wifi scan op: " + countLines(text) + " aps (shizuku=" + shizuku + ", started=" + started + ")");
+      publishScanText(text, "wifi scan op: " + countLines(text) + " aps (shizuku=" + shizuku + ", started=" + started + ")");
       return 0;
     }
     if (op == 2) { // WIFI_OP_CONNECT
