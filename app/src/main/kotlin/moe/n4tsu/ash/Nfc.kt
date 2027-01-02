@@ -33,7 +33,7 @@ class Nfc private constructor(a: Activity, private val adapter: NfcAdapter) : Ta
             try { nci.run(java.io.BufferedInputStream(java.io.FileInputStream(fd.fileDescriptor))) } catch (_: IOException) { } finally { synchronized(writeLock) { stream = null }; try { fd.close() } catch (_: IOException) { } }; Log.i(TAG, "and off") } }, "msh-nfc-nci").apply { isDaemon = true }.start() }
 
     private fun attach(a: Activity) { host = WeakReference(a); val k = lastKinds; if (k != 0) look(k) }
-    private fun detach(a: Activity) { try { adapter.disableReaderMode(a) } catch (e: RuntimeException) { Log.w(TAG, "detach: $e") }; if (host?.get() === a) host = null }
+    private fun detachActivity(a: Activity) { try { adapter.disableReaderMode(a) } catch (e: RuntimeException) { Log.w(TAG, "detach: $e") }; if (host?.get() === a) host = null }
 
     override fun look(kinds: Int) { lastKinds = kinds; h.post { drop() }; val c = host?.get() ?: return; c.runOnUiThread { if (c.isDestroyed || host?.get() !== c) return@runOnUiThread; try { if (kinds == 0) adapter.disableReaderMode(c) else { var f = NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
         if (kinds and Nci.A != 0) f = f or NfcAdapter.FLAG_READER_NFC_A; if (kinds and Nci.B != 0) f = f or NfcAdapter.FLAG_READER_NFC_B; if (kinds and Nci.F != 0) f = f or NfcAdapter.FLAG_READER_NFC_F; if (kinds and Nci.V != 0) f = f or NfcAdapter.FLAG_READER_NFC_V
@@ -59,5 +59,5 @@ class Nfc private constructor(a: Activity, private val adapter: NfcAdapter) : Ta
         /** HarmonyOS chooses its NFC programs by the chip's name in /sys; with none it only pretends. This one's are for plain NCI. */
         @JvmStatic fun start(a: Activity, root: File) { one?.let { it.attach(a); return }; val n = File(root, "sys/nfc/nfc_chip_type"); n.delete(); val x = NfcAdapter.getDefaultAdapter(a) ?: return // HarmonyOS makes it read-only
             try { n.parentFile!!.mkdirs(); n.writeText("sn110u") } catch (e: IOException) { Log.w(TAG, "$e") }; one = Nfc(a, x) }
-        @JvmStatic fun detach(a: Activity) { one?.detach(a) } }
+        @JvmStatic fun detach(a: Activity) { one?.detachActivity(a) } }
 }
